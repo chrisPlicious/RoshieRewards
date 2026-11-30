@@ -8,55 +8,57 @@ web
 
 ## Stack
 
-React 19 + Vite, backed by Supabase (project "roshie rewards"). Converted from the original single-file `index.html` on 2026-11-20 with the craft-paper design and every feature kept the same.
+React 19 + Vite, backed by Supabase (project "roshie rewards"). Started as the single-file "Rewards" board, converted to React on 2026-11-20, and expanded into **Teacher Rosh Tools** on 2026-11-30.
 
-- **Signed-in teachers** (email + password, Supabase Auth): the board lives in Postgres (`boards`, `kids`, `prizes`, row level security so each teacher sees only their own rows) and prize photos live in the private `prize-photos` storage bucket. Changes save automatically; failed saves retry, so a dropped connection never loses a star.
-- **Without an account** ("Use without an account"): the board lives in this browser's `localStorage`, exactly like the old single file. The first time that teacher signs in, this board moves into their account.
-- Fonts (Andika, Bagel Fat One) are bundled as local `.woff2` files, no font CDN.
+- **Signed-in teachers** (email + password, Supabase Auth): everything lives in Postgres with row level security so each teacher sees only their own rows: `boards` (Rewards settings + teacher name), `kids` (the student list, including Rewards stars and each student's profile, goals, lesson history, wins and stars per day), `prizes`, `notes`, `lessons` (lesson plans) and `events` (calendar). Prize photos live in the private `prize-photos` storage bucket. Changes save automatically and failed saves retry.
+- **Without an account** ("Use without an account"): everything lives in this browser's `localStorage`. The first time that teacher signs in, it moves into their account.
+- Client-side routing (`/`, `/rewards`, `/calendar`, `/notes/:id`, `/lessons/:id`, `/students/:id`, `/settings`); `vercel.json` rewrites every path to `index.html`.
+- Icons from `lucide-react`. The Rewards board's fonts (Andika, Bagel Fat One) are bundled as local `.woff2` files; the workspace uses the system UI font.
 
 ## Users
 
-- **Primary operator: an ESL teacher of young children.** Mid-lesson, they need to award a star in one click without breaking the flow of the lesson, then run a reward spin at the end.
-- **Primary audience: the children (ESL learners).** They watch the stars pile up and the wheel spin. Inferred (user gave no preference): ages roughly 4–10, many are pre-readers or early readers of English, so every important state must read through picture, color, number, and motion, not English text alone.
+- **Primary operator: Teacher Rosh, an ESL teacher of young children**, running private and small-group lessons. Uses the workspace to run the lesson (Rewards), plan it (Lesson Planner), keep the week straight (Scheduler), jot things down (Notes) and track each child (Students).
+- **Audience of the Rewards board only: the children (ESL learners).** They watch the stars pile up and the wheel spin. Inferred: ages roughly 4–10, many pre-readers, so the board reads through picture, color, number and motion.
 
 ## Product Purpose
 
-A classroom reward board: each time a child answers, the teacher gives a star; stars accumulate across the lesson; at the end the child spins a prize wheel whose rewards the teacher writes themselves. Success = kids visibly excited to earn the next star, and the teacher never fumbling the controls.
+One all-in-one workspace for teaching: on entering, the teacher lands on a single menu page and picks what to do. Every tool shares one student list, so stars from the Rewards board, lessons from the calendar and the planner, and goals all land on the same student profile. Success = the teacher runs, plans and tracks lessons from one place without retyping anything.
 
 ## Positioning
 
-Not a generic random-picker wheel and not a behavior-tracking app. Stars are earned live by answering in class, and the stars are what pay for the spin, so the end-of-lesson spin feels earned.
+Not a set of separate apps and not a school admin system: a personal teaching desk for one teacher, where the kids' reward board and the teacher's planning tools are connected through the students.
 
 ## Operating Context
 
-Inferred (user gave no preference; design must hold for all):
-
-- Shown either through screen-share on a video call (small, compressed video) or on a classroom TV/projector. Big shapes, high contrast, large numbers; nothing important at small sizes.
-- Teacher drives with mouse/trackpad or keyboard; a kid may tap on a tablet.
-- 1-on-1 lessons and small groups are both common in kids' ESL: support one student by default, with optional extra named students, each with their own star count.
+- The Rewards board is screen-shared on video calls or shown on a classroom screen (big shapes, high contrast); it has a Present mode that hides the workspace chrome.
+- The other tools are used by the teacher alone, at a desk, mouse and keyboard, often between lessons; also on a phone.
+- 1-on-1 and small groups: up to 8 students on the Rewards board at once; the student list itself can be long.
 
 ## Capabilities and Constraints
 
-- Product name: **Rewards**.
-- Award a star (and undo a mistaken one) per student; star count persists across a page reload. Every star shows a "Good job, NAME!" message and a confetti pop.
-- Star goal (teacher-configurable, default 5): filling the goal shows a **"Reward time!" prompt with Claim reward / Later**. Unclaimed rewards wait on the kid's strip as a "Claim reward" button. A "Free spins" option lets kids spin without stars.
-- **The wheel is hidden on the board.** It only comes out when a reward is claimed (and as a live preview beside the editor on desktop). Winning shows "Good job, NAME!" with the prize and confetti.
-- Prize wheel with teacher-editable rewards (2–12): add, rename, remove, choose a color and a drawn picture, or **upload a photo** per prize (Wheel of Names style), including adding several prizes from photos at once or by drag and drop.
-- Reset for a new lesson.
-- Teacher accounts keep the board on every computer; "Use without an account" keeps the old no-account, this-browser-only mode.
-- Terminology: "stars", "star goal", "claim reward", "rewards", "prize wheel".
+- Product name: **Teacher Rosh Tools**. Tools: **Rewards**, **Scheduler**, **Notes**, **Lesson Planner**, **Students**.
+- **Launcher (`/`)**: the first page after sign-in, a menu of the five tools with a live glance at each; keys 1–5 open a tool.
+- **Quick note in every tool**: press **N** (or **Alt+N** while typing) and a sticky note opens over the current tool; it saves itself into Notes, named with the current date (e.g. "November 30, 2026"), and remembers which tool it was written in. Empty notes are discarded.
+- **Rewards**: the existing star board and prize wheel, unchanged in behavior and look (see DESIGN.md's Rewards section): star per answer, star goal, Reward time prompt, hidden wheel, photo prizes, free spins, sound, new lesson. Kids on the board are students with "on the board" switched on; taking a kid off the board keeps the student.
+- **Scheduler**: general calendar, weeks Monday to Sunday, with three views: Month, Week (hour grid) and **Class list** (the user's requested look from her booking platform: a column per day, each class a row with time and student, a "taught/total (%)" header per day, and "Free / Booked" counts for the week). Events of kind lesson/open slot/meeting/reminder/personal/other with color, all-day, weekly repeat (until a date), students, a linked lesson plan, location/link and notes. An open slot with a student added becomes a lesson. "Mark as taught" (in the event, or one click on a class-list dot) adds the lesson to each student's history. The chosen view is remembered in this browser.
+- **Notes**: gallery of notes (pinned first), search and color filter, full-page note editor; pinned notes appear in the sidebar.
+- **Lesson Planner**: board by status (Draft / Ready / Taught, drag between columns); each plan has date, level, students, objectives, vocabulary, timed activities (with quick-add), materials, homework, reflection; "Mark as taught" logs it to each student's history; "Add to calendar".
+- **Students (CRUD)**: table with search, filters and sort; profile with level, birthday, parent, contact, board switch, color; progress = **goals checklist**, **stars & rewards** (lifetime stars, prizes won, stars per lesson day), and **lesson history** (logged by hand or from the calendar/planner). Deletes offer Undo.
+- Ctrl/Cmd+K search palette; Settings page (teacher name, account, backup download, shortcuts).
+- Terminology: "students" in the workspace, "kids" on the Rewards board; "stars", "star goal", "claim reward", "prize wheel", "lesson plan", "mark as taught", "quick note".
 
 ## Evidence on Hand
 
-None. No logo, brand, mascot, or real reward list was provided. Default rewards are authored placeholders the teacher replaces.
+None. No logo, brand or real data was provided. The brand mark (a star on a gold square) is authored; demo data used in testing is synthetic.
 
 ## Product Principles
 
-1. The teacher's click must be instant and unmissable: awarding a star never takes more than one action.
-2. Every moment reads without reading: counts, progress, and prizes are shown as pictures, numbers, and motion.
-3. Earned, not random: the spin visibly comes from the stars collected.
-4. The teacher owns the rewards: customizing the wheel is quick and forgiving.
+1. One student list feeds everything: never ask the teacher to type the same child twice.
+2. The menu first: every session starts from the launcher, and every tool is one key or one click away.
+3. Capture without leaving: a note is one key press from anywhere and saves itself.
+4. The kids' board stays the kids' board: playful and instant, untouched by the workspace's calm.
+5. Forgiving by default: everything autosaves, and deletes can be undone.
 
 ## Accessibility & Inclusion
 
-Young, non-native English audience: icon-first, large type, high contrast that survives video compression. Respect `prefers-reduced-motion` while keeping the spin result clear. Sound effects must be mutable by the teacher.
+Workspace: WCAG AA contrast for text and placeholders, full keyboard support (shortcuts listed in Settings), visible focus, reduced-motion respected. Rewards board: icon-first, large type, high contrast that survives video compression, mutable sound.

@@ -34,7 +34,8 @@ export const KID_PAINTS = ['red', 'green', 'purple', 'orange', 'blue', 'pink', '
 export const GIFT_COLORS = ['#DC3B26', '#7A4CC2', '#23874A', '#F7801E', '#2A5CD6', '#F0609E'];
 export const MAX_PRIZES = 12;
 export const MIN_PRIZES = 2;
-export const MAX_KIDS = 8;
+export const MAX_KIDS = 8; // on the Rewards board at once
+export const MAX_STUDENTS = 300;
 export const NAME_MAX = 24;
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

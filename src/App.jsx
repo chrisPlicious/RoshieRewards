@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PAINTS, PAINT_KEYS, clamp, reducedMotion } from './lib/constants';
 import {
-  board, ui, update, renameKid,
+  board, ui, update, updateKid, renameKid, boardView,
   spinsLeft, canUndo, canSpin, railOf, activeIndex,
 } from './lib/board';
 import { useStore } from './lib/store';
+import { todayKey } from './lib/dates';
 import { Sound } from './lib/sound';
 import { confetti, attach as attachConfetti } from './lib/confetti';
 import { announce, attachLive } from './lib/announce';
@@ -19,6 +20,19 @@ const DENSITY = ['roomy', 'compact', 'tight'];
 const NO_FX = { seq: 0 };
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 const canFullscreen = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen;
+/** The board shows only the students who are on it; handlers read this live view. */
+const bv = () => boardView(board.get());
+
+/** A star given (+1) or taken back (-1) also counts toward the student's lifetime and per-day progress. */
+function countStar(k, delta) {
+  const day = todayKey();
+  k.stars = Math.max(0, k.stars + delta);
+  k.lifeStars = Math.max(0, k.lifeStars + delta);
+  const n = Math.max(0, (k.starDays[day] || 0) + delta);
+  const days = { ...k.starDays };
+  if (n) days[day] = n; else delete days[day];
+  k.starDays = days;
+}
 
 /** State that handlers must read synchronously (like the old DOM classes), mirrored into React state for rendering. */
 function useRefState(initial) {
@@ -32,8 +46,9 @@ function useRefState(initial) {
 }
 
 /** The star board: kid strips, reward prompt, prize wheel, win sign and the editing drawer. */
-export default function App({ mode, user, onSignIn, onSignOut }) {
-  const s = useStore(board);
+export default function App({ mode, present, onPresent, onOpenSettings }) {
+  const raw = useStore(board);
+  const s = boardView(raw);
   const { sync } = useStore(ui);
 
   const [fx, setFx] = useState({});
@@ -57,7 +72,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
 
   const modalOpen = () => promptR.current.show || signR.current.show || wheelR.current;
   const laneEl = i => lanesRef.current?.querySelector(`.lane[data-i="${i}"]`);
-  const indexOf = id => board.get().kids.findIndex(k => k.id === id);
+  const indexOf = id => bv().kids.findIndex(k => k.id === id);
 
   /** Replay a lane animation: every call bumps `seq` so one-shot CSS animations restart. */
   const bumpFx = (id, o = {}, keepPending = false) => {
@@ -69,7 +84,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
   const praise = i => {
     const lane = laneEl(i); if (!lane) return;
     const r = (lane.querySelector('.count') || lane).getBoundingClientRect();
-    const k = board.get().kids[i];
+    const k = bv().kids[i];
     const word = k.name.length <= 12 ? `Good job, ${k.name}!` : 'Good job!';
     let pk;
     do { pk = PAINT_KEYS[Math.floor(Math.random() * PAINT_KEYS.length)]; } while (pk === lastPaint.current || pk === k.color);
@@ -82,10 +97,10 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
 
   /* ---------- stars ---------- */
   const addStar = i => {
-    const k0 = board.get().kids[i];
+    const k0 = bv().kids[i];
     if (!k0 || spinningR.current || modalOpen()) return;
-    update(d => { d.kids[i].stars++; d.active = d.kids[i].id; });
-    const st = board.get(), k = st.kids[i];
+    updateKid(k0.id, (kk, d) => { countStar(kk, 1); d.active = kk.id; });
+    const st = bv(), k = st.kids[i];
     const { n, filled } = railOf(st, k);
     const completed = !st.free && k.stars % n === 0;
     const slotIdx = completed ? n - 1 : filled - 1;
@@ -108,12 +123,12 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
     announce(`Good job, ${k.name}! ${k.stars} ${k.stars === 1 ? 'star' : 'stars'}.${completed ? ' Reward time!' : ''}`);
   };
   const undoStar = i => {
-    const st0 = board.get(), k0 = st0.kids[i];
+    const st0 = bv(), k0 = st0.kids[i];
     if (!k0 || spinningR.current || modalOpen() || !canUndo(st0, k0)) return;
-    update(d => { d.kids[i].stars--; });
+    updateKid(k0.id, kk => { countStar(kk, -1); });
     Sound.undo();
     bumpFx(k0.id, { bump: true });
-    const st = board.get(), k = st.kids[i];
+    const st = bv(), k = st.kids[i];
     announce(`${k.name}: ${k.stars} ${k.stars === 1 ? 'star' : 'stars'}`);
     const lane = laneEl(i);
     if (!canUndo(st, k) && lane?.contains(document.activeElement)) {
@@ -122,7 +137,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
   };
   const nudgeLane = i => {
     Sound.bonk();
-    const k = board.get().kids[i];
+    const k = bv().kids[i];
     if (k) bumpFx(k.id, { nudge: true }, true);
   };
 
@@ -145,7 +160,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
 
   /* ---------- wheel ---------- */
   const openWheel = i => {
-    const st = board.get(), k = st.kids[i];
+    const st = bv(), k = st.kids[i];
     if (!k) return;
     if (!canSpin(st, k)) { nudgeLane(i); return; }
     if (drawerR.current) closeDrawer();
@@ -158,17 +173,17 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
   const closeWheel = () => {
     if (spinningR.current) return;
     setWheelOpen(false); setWon(false); setWinSlice(-1);
-    const lane = laneEl(activeIndex(board.get()));
+    const lane = laneEl(activeIndex(bv()));
     (lane?.querySelector('.claim') || lane?.querySelector('.btn-star'))?.focus({ preventScroll: true });
   };
   const spin = () => {
     if (spinningR.current) return;
-    const st = board.get(), ai = activeIndex(st), k = st.kids[ai];
+    const st = bv(), ai = activeIndex(st), k = st.kids[ai];
     if (!canSpin(st, k)) { Sound.bonk(); return; }
     setSpinning(true);
     setSign(v => ({ ...v, show: false }));
     setWinSlice(-1);
-    if (!st.free) update(d => { d.kids[ai].spent++; });
+    if (!st.free) updateKid(k.id, kk => { kk.spent++; });
     bumpFx(k.id, {});
     Sound.pop(0.4);
 
@@ -185,6 +200,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
     rotor.style.willChange = 'transform';
     let t0 = 0, lastPeg = Math.floor(start / a), prevR = start, prevT = 0;
     const frame = now => {
+      if (!rotorRef.current) return; // left the Rewards page mid-spin
       if (!t0) { t0 = now; prevT = now; }
       const t = clamp((now - t0) / dur, 0, 1);
       const eased = 1 - Math.pow(1 - t, 3.4);
@@ -206,24 +222,28 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
     requestAnimationFrame(frame);
   };
   const landed = (kidId, w, prize) => {
-    update(d => { const kk = d.kids.find(x => x.id === kidId); if (kk) kk.won = (kk.won || 0) + 1; });
+    updateKid(kidId, kk => {
+      kk.won = (kk.won || 0) + 1;
+      kk.lifeWon = (kk.lifeWon || 0) + 1;
+      kk.wins = [{ prize: prize.name || 'Prize', at: Date.now() }, ...kk.wins].slice(0, 40);
+    });
     bumpFx(kidId, { giftNew: true });
     setWinSlice(w);
     Sound.win(); confetti.burst();
-    const k = board.get().kids.find(x => x.id === kidId);
+    const k = bv().kids.find(x => x.id === kidId);
     announce(`Good job, ${k?.name}! You won ${prize.name}!`);
     setTimeout(() => showSign(kidId, prize), reducedMotion() ? 100 : 1100);
   };
   const onHub = () => {
     if (drawerR.current && !wheelR.current) return; // preview only while editing
-    const st = board.get();
+    const st = bv();
     if (spinningR.current || !canSpin(st, st.kids[activeIndex(st)])) { Sound.bonk(); return; }
     spin();
   };
 
   /* ---------- win sign ---------- */
   const showSign = (kidId, prize) => {
-    const st = board.get(), k = st.kids.find(x => x.id === kidId);
+    const st = bv(), k = st.kids.find(x => x.id === kidId);
     setSign({ show: true, kidId, prize });
     setWon(true);
     confetti.burst(90);
@@ -251,9 +271,11 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
     if (on) Sound.marimba(783.99, 0, 0.3, 0.5);
   };
   const toggleFull = () => {
+    if (onPresent) { onPresent(); return; }
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen().catch(() => {});
   };
+  const fullOn = onPresent ? !!present : isFull;
 
   /* ---------- keyboard ---------- */
   const trap = (e, items) => {
@@ -290,7 +312,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
       if (promptUp) { onClaim(); return; }
       if (signUp) return;
       if (wheelUp) { if (!spinningR.current) onHub(); return; }
-      const st = board.get(), ai = activeIndex(st);
+      const st = bv(), ai = activeIndex(st);
       if (canSpin(st, st.kids[ai])) openWheel(ai);
       else { const j = st.kids.findIndex(k => canSpin(st, k)); if (j >= 0) openWheel(j); else nudgeLane(ai); }
       return;
@@ -299,7 +321,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
     const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
     if (m) {
       const i = +m[1] - 1;
-      if (i < board.get().kids.length) {
+      if (i < bv().kids.length) {
         e.preventDefault();
         if (e.repeat) return;
         if (e.shiftKey) undoStar(i);
@@ -314,7 +336,7 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
 
   /* ---------- density: shrink strips until every kid fits on one screen ---------- */
   const fitDensity = () => {
-    const el = lanesRef.current, st = board.get();
+    const el = lanesRef.current, st = bv();
     if (!el || !st) return;
     const K = st.kids.length;
     let idx = K <= 2 ? 0 : K <= 4 ? 1 : 2;
@@ -389,10 +411,10 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
         <header className="topbar">
           <Title />
           <div className="tools">
-            <button className="tool round" type="button" hidden={!canFullscreen} aria-label={isFull ? 'Exit full screen' : 'Full screen'} onClick={toggleFull}>
-              <Icon id={isFull ? 'i-unfull' : 'i-full'} />
+            <button className="tool round" type="button" hidden={!canFullscreen && !onPresent} aria-label={fullOn ? 'Stop presenting' : 'Present full screen'} title={fullOn ? 'Stop presenting' : 'Present full screen'} onClick={toggleFull}>
+              <Icon id={fullOn ? 'i-unfull' : 'i-full'} />
             </button>
-            <button className="tool round" type="button" aria-label={s.sound ? 'Sound on' : 'Sound off'} aria-pressed={s.sound} onClick={() => setSound(!board.get().sound)}>
+            <button className="tool round" type="button" aria-label={s.sound ? 'Sound on' : 'Sound off'} aria-pressed={s.sound} onClick={() => setSound(!bv().sound)}>
               <Icon id={s.sound ? 'i-sound' : 'i-mute'} />
             </button>
             <button ref={editRef} className="tool" type="button" aria-label="Prizes and kids" aria-expanded={drawerOpen} aria-controls="workshop" onClick={() => (drawerR.current ? closeDrawer() : openDrawer())}>
@@ -467,9 +489,9 @@ export default function App({ mode, user, onSignIn, onSignOut }) {
       </div>
 
       <Workshop
-        s={s} open={drawerOpen} mode={mode} user={user} wsRef={wsRef}
+        s={s} all={raw.kids} open={drawerOpen} mode={mode} wsRef={wsRef}
         pop={pop} setPop={setPop}
-        onClose={closeDrawer} onSound={setSound} onSignIn={onSignIn} onSignOut={onSignOut}
+        onClose={closeDrawer} onSound={setSound} onOpenSettings={onOpenSettings}
       />
 
       <RewardPrompt

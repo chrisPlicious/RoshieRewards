@@ -1,23 +1,29 @@
 import { supabase, PHOTO_BUCKET } from './supabase';
-import { board, update, defaults, loadGuest, starterPrizes, newKid, setSync } from './board';
-import { PAINTS, ICONS, KID_PAINTS, MAX_KIDS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, uid, isUuid } from './constants';
+import { board, update, defaults, loadGuest, starterPrizes, setSync, cleanKid } from './board';
+import { PAINTS, ICONS, MAX_KIDS, MAX_STUDENTS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, uid, isUuid } from './constants';
+import { stable } from './stable';
 
 const SIGNED_URL_TTL = 60 * 60 * 24 * 7;
+const KID_COLS = 'id, user_id, position, name, color, stars, spent, won, on_board, level, birthday, guardian, contact, about, goals, history, wins, star_days, life_stars, life_won';
 
-/** Board state -> the rows we keep in Postgres. Key order matters: rows are compared as JSON. */
+/** Board state -> the rows we keep in Postgres. Rows are compared with stable() so key order never matters. */
 function toRows(userId, s) {
   return {
-    board: { user_id: userId, per_spin: s.perSpin, free_spins: s.free, sound: s.sound, active_kid: isUuid(s.active) ? s.active : null },
-    kids: s.kids.map((k, i) => ({ id: k.id, user_id: userId, position: i, name: k.name, color: k.color, stars: k.stars, spent: k.spent, won: k.won })),
+    board: { user_id: userId, per_spin: s.perSpin, free_spins: s.free, sound: s.sound, active_kid: isUuid(s.active) ? s.active : null, teacher_name: s.teacherName || '' },
+    kids: s.kids.map((k, i) => ({
+      id: k.id, user_id: userId, position: i, name: k.name, color: k.color, stars: k.stars, spent: k.spent, won: k.won,
+      on_board: k.onBoard, level: k.level, birthday: k.birthday || null, guardian: k.guardian, contact: k.contact, about: k.about,
+      goals: k.goals, history: k.history, wins: k.wins, star_days: k.starDays, life_stars: k.lifeStars, life_won: k.lifeWon,
+    })),
     prizes: s.prizes.map((p, i) => ({ id: p.id, user_id: userId, position: i, name: p.name, icon: p.icon, color: p.color, image_path: p.imagePath || null })),
   };
 }
 
 function baseFrom(rows) {
   return {
-    board: rows.board ? JSON.stringify(rows.board) : null,
-    kids: new Map(rows.kids.map(k => [k.id, JSON.stringify(k)])),
-    prizes: new Map(rows.prizes.map(p => [p.id, { json: JSON.stringify(p), path: p.image_path }])),
+    board: rows.board ? stable(rows.board) : null,
+    kids: new Map(rows.kids.map(k => [k.id, stable(k)])),
+    prizes: new Map(rows.prizes.map(p => [p.id, { json: stable(p), path: p.image_path }])),
   };
 }
 
@@ -36,13 +42,13 @@ function adoptGuestBoard(local) {
 /** Load the signed-in teacher's board. Returns { state, base } where base is what the database already holds. */
 export async function loadCloud(user) {
   const [b, k, p] = await Promise.all([
-    supabase.from('boards').select('user_id, per_spin, free_spins, sound, active_kid').eq('user_id', user.id).maybeSingle(),
-    supabase.from('kids').select('id, user_id, position, name, color, stars, spent, won').eq('user_id', user.id).order('position'),
+    supabase.from('boards').select('user_id, per_spin, free_spins, sound, active_kid, teacher_name').eq('user_id', user.id).maybeSingle(),
+    supabase.from('kids').select(KID_COLS).eq('user_id', user.id).order('position'),
     supabase.from('prizes').select('id, user_id, position, name, icon, color, image_path').eq('user_id', user.id).order('position'),
   ]);
   for (const r of [b, k, p]) if (r.error) throw r.error;
 
-  // Brand-new teacher: start from this browser's guest board if there is one, otherwise the starter board.
+  // Brand-new teacher: start from this browser's guest workspace if there is one, otherwise the starter board.
   if (!b.data && !k.data.length && !p.data.length) {
     const local = loadGuest();
     return { state: local ? adoptGuestBoard(local) : defaults(), base: baseFrom({ board: null, kids: [], prizes: [] }), fresh: true };
@@ -55,11 +61,17 @@ export async function loadCloud(user) {
     if (!error) data.forEach(d => { if (d.signedUrl) signed.set(d.path, d.signedUrl); });
   }
 
+  let seen = 0;
   const state = {
-    kids: k.data.slice(0, MAX_KIDS).map((r, i) => ({
-      id: r.id, name: (r.name || `Kid ${i + 1}`).slice(0, NAME_MAX), color: PAINTS[r.color] ? r.color : KID_PAINTS[i % KID_PAINTS.length],
-      stars: Math.max(0, r.stars | 0), spent: Math.max(0, r.spent | 0), won: Math.max(0, r.won | 0),
-    })),
+    kids: k.data.slice(0, MAX_STUDENTS).map((r, i) => {
+      const kid = cleanKid({
+        id: r.id, name: r.name, color: r.color, stars: r.stars, spent: r.spent, won: r.won,
+        onBoard: r.on_board, level: r.level, birthday: r.birthday, guardian: r.guardian, contact: r.contact, about: r.about,
+        goals: r.goals, history: r.history, wins: r.wins, starDays: r.star_days, lifeStars: r.life_stars, lifeWon: r.life_won,
+      }, i);
+      if (kid.onBoard && ++seen > MAX_KIDS) kid.onBoard = false;
+      return kid;
+    }),
     prizes: p.data.slice(0, MAX_PRIZES).map(r => ({
       id: r.id, name: (r.name ?? '').slice(0, NAME_MAX), icon: ICONS[r.icon] ? r.icon : 'star', color: PAINTS[r.color] ? r.color : 'yellow',
       img: r.image_path ? signed.get(r.image_path) || null : null, imagePath: r.image_path || null,
@@ -68,14 +80,10 @@ export async function loadCloud(user) {
     free: !!b.data?.free_spins,
     sound: b.data ? b.data.sound !== false : true,
     active: b.data?.active_kid || null,
+    teacherName: (b.data?.teacher_name || '').slice(0, 40),
   };
-  // What the database holds right now, in toRows() shape; anything we normalised above differs and gets re-saved.
-  const base = baseFrom({
-    board: b.data && { user_id: b.data.user_id, per_spin: b.data.per_spin, free_spins: b.data.free_spins, sound: b.data.sound, active_kid: b.data.active_kid },
-    kids: k.data.map(r => ({ id: r.id, user_id: r.user_id, position: r.position, name: r.name, color: r.color, stars: r.stars, spent: r.spent, won: r.won })),
-    prizes: p.data.map(r => ({ id: r.id, user_id: r.user_id, position: r.position, name: r.name, icon: r.icon, color: r.color, image_path: r.image_path })),
-  });
-  if (!state.kids.length) state.kids = [newKid('Superstar', 0)];
+  // What the database holds right now; anything we cleaned up above differs and gets re-saved.
+  const base = baseFrom({ board: b.data, kids: k.data, prizes: p.data });
   if (state.prizes.length < MIN_PRIZES) state.prizes = starterPrizes();
   return { state, base, fresh: false };
 }
@@ -102,7 +110,7 @@ export function startCloudSync(user, base) {
   let timer = 0, running = false, again = false, stopped = false, delay = 1500, lastError = null;
   const uploading = new Map(); // prizeId -> data URL being uploaded
 
-  const status = () => setSync(lastError ? 'error' : timer || running || uploading.size ? 'saving' : 'saved');
+  const status = () => setSync(lastError ? 'error' : timer || running || uploading.size ? 'saving' : 'saved', 'board');
   const schedule = ms => { if (stopped) return; clearTimeout(timer); timer = setTimeout(run, ms); status(); };
 
   function startUploads(s) {
@@ -117,7 +125,7 @@ export function startCloudSync(user, base) {
         update(d => { const q = d.prizes.find(x => x.id === id); if (q) q.imagePath = path; });
       }, err => {
         uploading.delete(id);
-        console.warn('[rewards] photo upload failed', err);
+        console.warn('[tools] photo upload failed', err);
         lastError = err; schedule(delay); delay = Math.min(delay * 2, 30000);
       });
     }
@@ -134,41 +142,42 @@ export function startCloudSync(user, base) {
       const r = toRows(userId, s);
       const gone = [];
 
-      const kidUp = r.kids.filter(k => base.kids.get(k.id) !== JSON.stringify(k));
+      // the board row first: kids may point at it through active_kid
+      const bj = stable(r.board);
+      if (bj !== base.board) {
+        const { error } = await supabase.from('boards').upsert(r.board); if (error) throw error;
+        base.board = bj;
+      }
+
+      const kidUp = r.kids.filter(k => base.kids.get(k.id) !== stable(k));
       const kidDel = [...base.kids.keys()].filter(id => !r.kids.some(k => k.id === id));
       if (kidUp.length) {
         const { error } = await supabase.from('kids').upsert(kidUp); if (error) throw error;
-        kidUp.forEach(k => base.kids.set(k.id, JSON.stringify(k)));
+        kidUp.forEach(k => base.kids.set(k.id, stable(k)));
       }
       if (kidDel.length) {
         const { error } = await supabase.from('kids').delete().in('id', kidDel); if (error) throw error;
         kidDel.forEach(id => base.kids.delete(id));
       }
 
-      const prizeUp = r.prizes.filter(p => base.prizes.get(p.id)?.json !== JSON.stringify(p));
+      const prizeUp = r.prizes.filter(p => base.prizes.get(p.id)?.json !== stable(p));
       const prizeDel = [...base.prizes.keys()].filter(id => !r.prizes.some(p => p.id === id));
       if (prizeUp.length) {
         const { error } = await supabase.from('prizes').upsert(prizeUp); if (error) throw error;
         prizeUp.forEach(p => {
           const old = base.prizes.get(p.id)?.path;
           if (old && old !== p.image_path) gone.push(old);
-          base.prizes.set(p.id, { json: JSON.stringify(p), path: p.image_path });
+          base.prizes.set(p.id, { json: stable(p), path: p.image_path });
         });
       }
       if (prizeDel.length) {
         const { error } = await supabase.from('prizes').delete().in('id', prizeDel); if (error) throw error;
         prizeDel.forEach(id => { const old = base.prizes.get(id)?.path; if (old) gone.push(old); base.prizes.delete(id); });
       }
-
-      const bj = JSON.stringify(r.board);
-      if (bj !== base.board) {
-        const { error } = await supabase.from('boards').upsert(r.board); if (error) throw error;
-        base.board = bj;
-      }
       removePhotos(gone);
       lastError = null; delay = 1500;
     } catch (e) {
-      console.warn('[rewards] save failed, will retry', e);
+      console.warn('[tools] save failed, will retry', e);
       lastError = e;
       timer = setTimeout(run, delay); delay = Math.min(delay * 2, 30000);
     } finally {
@@ -201,7 +210,7 @@ export function startCloudSync(user, base) {
       document.removeEventListener('visibilitychange', onHide);
       removeEventListener('online', onOnline);
       removeEventListener('beforeunload', onLeave);
-      setSync('idle');
+      setSync('idle', 'board');
     },
   };
 }

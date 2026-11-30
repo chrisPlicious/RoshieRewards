@@ -2,28 +2,28 @@
 version: 1
 slug: "index-html"
 primary_target: "index.html"
-related_targets: []
+related_targets: ["src/App.jsx","src/Workspace.jsx"]
 ---
 
 ## Scope and mode
 
-`index.html` — the whole app: star board, claim-reward prompt, prize wheel, win card, and the "Prizes & kids" editor. Mode: Experience for the board, prompt, wheel and win card (kids watch); Operate rules inside the editor (plain, forgiving controls).
+`index.html`: the whole Teacher Rosh Tools app. Mode: Operate for the launcher, Scheduler, Notes, Lesson Planner, Students and Settings. The Rewards board inside the shell stays Experience (kids watch it), in its own craft-paper world scoped under `.rw`.
 
 ## Audience, job, constraints
 
-- Teacher taps one big star button (or key 1–8) each time a kid answers; must never fumble mid-lesson.
-- Kids (ESL, ~4–10) read everything through picture, number, color, motion, sound and the repeated "Good job, NAME!".
-- Must survive screen-share compression and a classroom TV; must still celebrate with reduce-motion on (static confetti, praise held still).
+- Teacher Rosh plans, runs and tracks kids' ESL lessons alone; the launcher is the first page after sign-in and the menu of five tools.
+- Quick note (N / Alt+N) must work over every tool, including the Rewards board, without stealing its keys.
+- Rewards must stay screen-share safe; Present mode hides the chrome.
 
 ## Chosen direction
 
-Classroom craft paper (grounded candidate 5, seed 5412cb1a), chosen by the user over Doodle notebook, Arcade prize corner and the classic kids' app. Replaced the earlier Painted Wooden Toybox, which the user found not kid-like enough.
+User-pinned canon: "SaaS, like Notion" (asked to sit alongside Notion). Calm document pages on a warm-gray sidebar, one blue accent, Notion's nine muted tones for categories. The user asked to keep the Rewards board's craft-paper design.
 
-## Flow
+## Memorable moment
 
-Star → gold foil sticker sticks on the kid's paper strip, "Good job, NAME!" and a confetti pop. Strip full → "Reward time!" card (Claim reward / Later). Claim → paper-plate wheel pops in (it is never on the board otherwise; desktop editor shows a live preview). Spin → wheel steps back, a card hung on yarn says "Good job, NAME!" with the prize; a gift sticker is added next to the kid's name.
+The sticky note that drops in over any tool on N, titled with today's date, and the launcher where each tool's panel already shows today (who's on the board, what's next, the latest notes).
 
 ## Open decisions
 
-- React conversion deferred by the user.
-- No per-prize weighting (rare big prizes) yet.
+- Cloud sync of the new tables has not been tested with a real account yet (verified in guest mode only).
+- No dark mode yet.

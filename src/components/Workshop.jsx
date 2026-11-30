@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PAINTS, PAINT_KEYS, ICONS, ICON_KEYS, MAX_KIDS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp } from '../lib/constants';
-import { ui, update, addKid, addPrize, renameKid, starterPrizes } from '../lib/board';
+import { ui, update, addKid, addPrize, renameKid, starterPrizes, setOnBoard } from '../lib/board';
 import { useStore } from '../lib/store';
 import { setPrizePhoto, addPhotoPrizes } from '../lib/prizePhotos';
 import { announce } from '../lib/announce';
-import { cloudReady } from '../lib/supabase';
 import { Icon, MiniStar } from './Bits';
 
 /** Text field that keeps the teacher's typing while focused and follows the board otherwise. */
@@ -34,9 +33,10 @@ const SYNC_TEXT = {
   idle: '',
 };
 
-/** The notebook-paper drawer: prizes, kids, star goal, keyboard help, start over, account. */
-export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onClose, onSound, onSignIn, onSignOut }) {
+/** The notebook-paper drawer: prizes, kids on the board, star goal, keyboard help, start over. */
+export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClose, onSound, onOpenSettings }) {
   const { note, sync } = useStore(ui);
+  const offBoard = all.filter(k => !k.onBoard);
   const bodyRef = useRef(null);
   const popRef = useRef(null);
   const fileOne = useRef(null);
@@ -158,12 +158,6 @@ export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onCl
   const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   const rowOf = e => e.target.closest?.('#prizeRows .row')?.dataset.id || null;
 
-  /* ---- account ---- */
-  const signOut = () => {
-    if (sync === 'error' || sync === 'saving') confirmTwice('signout', onSignOut);
-    else onSignOut();
-  };
-
   return (
     <aside
       ref={wsRef}
@@ -244,12 +238,11 @@ export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onCl
         </section>
 
         <section className="ws-sec">
-          <h3>Kids</h3>
-          <p className="hint">One kid for a private lesson, or up to 8 in a group.</p>
+          <h3>Kids on the board</h3>
+          <p className="hint">One kid for a private lesson, or up to 8 in a group. Taking a kid off the board keeps them in your student list.</p>
           <ol className="rows">
             {K.map((k, i) => {
               const c = PAINTS[k.color];
-              const delKey = `kdel:${k.id}`;
               return (
                 <li key={k.id} className="row kid">
                   <button className="paint-btn" type="button" data-act="kpaint" data-id={k.id} style={{ '--c': c.c }} aria-label={`${k.name}'s color: ${c.name}. Change color`} aria-haspopup="true" onClick={() => togglePop('kpaint', k.id)} />
@@ -259,23 +252,37 @@ export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onCl
                   />
                   <span className="kid-stars" aria-label={`${k.stars} stars`}><MiniStar />{k.stars}</span>
                   <button
-                    className={'del' + (armed === delKey ? ' armed' : '')}
+                    className="del"
                     type="button" data-act="kdel"
-                    aria-label={armed === delKey ? `Tap again to remove ${k.name} and their stars` : `Remove ${k.name}`}
+                    aria-label={`Take ${k.name} off the board`}
+                    title="Take off the board"
                     disabled={K.length <= 1}
-                    onClick={() => {
-                      const run = () => update(d => { d.kids = d.kids.filter(x => x.id !== k.id); if (d.active === k.id) d.active = null; });
-                      if (k.stars > 0) confirmTwice(delKey, run); else run();
-                    }}
+                    onClick={() => { setOnBoard(k.id, false); announce(`${k.name} is off the board.`); }}
                   >
-                    <Icon id="i-trash" />
+                    <Icon id="i-close" />
                   </button>
                 </li>
               );
             })}
           </ol>
+          {offBoard.length > 0 && (
+            <div className="roster-pick">
+              <p className="pop-or">Add from your students:</p>
+              <div className="roster-chips">
+                {offBoard.slice(0, 40).map(k => (
+                  <button
+                    key={k.id} type="button" className="roster-chip" style={{ '--c': PAINTS[k.color].c, '--t': PAINTS[k.color].t }}
+                    disabled={K.length >= MAX_KIDS}
+                    onClick={() => { setOnBoard(k.id, true); announce(`${k.name} is on the board.`); }}
+                  >
+                    <Icon id="i-plus" />{k.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <button className="add" type="button" disabled={K.length >= MAX_KIDS} onClick={() => { const k = addKid(); if (k) focusLater(`[data-act="kname"][data-id="${k.id}"]`, true); }}>
-            <Icon id="i-plus" /><span>Add a kid</span>
+            <Icon id="i-plus" /><span>{K.length >= MAX_KIDS ? `Board is full (${MAX_KIDS})` : 'Add a new kid'}</span>
           </button>
         </section>
 
@@ -321,7 +328,7 @@ export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onCl
 
         <section className="ws-sec">
           <h3>Start over</h3>
-          <p className="hint">New lesson clears everyone's stars and rewards. Kids and prizes stay.</p>
+          <p className="hint">New lesson clears everyone's stars and rewards for today's board. Kids, prizes and each student's progress stay.</p>
           <div className="danger">
             <button className={'btn red' + (armed === 'lesson' ? ' armed' : '')} type="button" onClick={() => confirmTwice('lesson', () => {
               update(d => { d.kids.forEach(k => { k.stars = 0; k.spent = 0; k.won = 0; }); d.active = null; });
@@ -338,26 +345,16 @@ export default function Workshop({ s, open, mode, user, wsRef, pop, setPop, onCl
           </div>
         </section>
 
-        <section className="ws-sec" hidden={mode !== 'cloud' && !cloudReady}>
-          {mode === 'cloud' ? (
-            <>
-              <h3>Your account</h3>
-              <p className="hint">Signed in as <b>{user?.email}</b>. <span className={'sync-line ' + sync}>{SYNC_TEXT[sync]}</span></p>
-              <div className="danger">
-                <button className={'btn plain' + (armed === 'signout' ? ' armed' : '')} type="button" onClick={signOut}>
-                  {armed === 'signout' ? 'Not saved yet. Tap again to sign out' : 'Sign out'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <h3>Save online</h3>
-              <p className="hint">Right now this board is saved on this computer only. Sign in to keep your kids, stars and prizes on every computer.</p>
-              <div className="danger">
-                <button className="btn" type="button" onClick={onSignIn}>Sign in</button>
-              </div>
-            </>
-          )}
+        <section className="ws-sec">
+          <h3>{mode === 'cloud' ? 'Saving' : 'Save online'}</h3>
+          <p className="hint">
+            {mode === 'cloud'
+              ? <span className={'sync-line ' + sync}>{SYNC_TEXT[sync] || SYNC_TEXT.saved}</span>
+              : 'Right now everything is saved on this computer only. Sign in from Settings to keep it on every computer.'}
+          </p>
+          <div className="danger">
+            <button className="btn plain" type="button" onClick={onOpenSettings}>Open Settings</button>
+          </div>
         </section>
 
         {pop && (
