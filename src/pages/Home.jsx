@@ -60,7 +60,7 @@ function RewardsPanel({ s }) {
       ) : (
         <p className="panel-empty">Nobody is on the board yet. Put today’s kids on it and every answer earns a star.</p>
       )}
-      <p className="panel-note">{s.prizes.length} prizes on the wheel · {s.free ? 'free spins' : `${s.perSpin} stars for a spin`}</p>
+      <p className="panel-note">{s.prizes.length} prizes on the wheel · {s.boxPrizes.length} in the mystery box · {s.free ? 'free spins' : `${s.perSpin} stars for a spin`}</p>
     </Panel>
   );
 }

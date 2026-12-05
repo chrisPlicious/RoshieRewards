@@ -1,12 +1,15 @@
 import { createStore } from './store';
 import {
-  PAINTS, ICONS, STARTER, KID_PAINTS, PAINT_KEYS, ICON_KEYS,
+  PAINTS, STARTER, STARTER_BOX, OLD_STARTER_BOX, FIRST_TOY_BOX, TOYS, TOY_KEYS, GAMES, KID_PAINTS, PAINT_KEYS, ICON_KEYS, cleanIcon,
   MAX_KIDS, MAX_STUDENTS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, uid, isUuid,
 } from './constants';
+import { dayKey, todayKey } from './dates';
 
 /**
- * The teacher's workspace core: every student (the Rewards board shows the ones with onBoard), the prize wheel and settings.
- * { kids:[Student], prizes:[{id,name,icon,color,img,imagePath}], perSpin, free, sound, active, teacherName }
+ * The teacher's workspace core: every student (the Rewards board shows the ones with onBoard), the prize wheel, the mystery box and settings.
+ * { kids:[Student], prizes:[Prize], boxPrizes:[Prize], game, perSpin, free, sound, active, teacherName }
+ * Prize: {id,name,icon,color,img,imagePath}. `prizes` are on the wheel, `boxPrizes` hide in the mystery box.
+ * `game` is the reward system last picked before class: 'wheel' (stars win spins) or 'box' (no stars, just open it); 'both' = not picked yet.
  * Student: { id,name,color,stars,spent,won, onBoard, level,birthday,guardian,contact,about, goals,history,wins,starDays, lifeStars,lifeWon }
  * `stars/spent/won` belong to the current lesson (cleared by "New lesson"); `life*`, `wins` and `starDays` are kept for progress.
  * `img` is what we display (a data: URL for a fresh photo, or a signed URL from cloud storage);
@@ -31,11 +34,13 @@ export function setSync(sync, part = 'board') {
 export function update(fn) {
   board.set(s => {
     if (!s) return s;
-    const d = { ...s, kids: s.kids.map(k => ({ ...k })), prizes: s.prizes.map(p => ({ ...p })) };
+    const d = { ...s, kids: s.kids.map(k => ({ ...k })), prizes: s.prizes.map(p => ({ ...p })), boxPrizes: s.boxPrizes.map(p => ({ ...p })) };
     fn(d);
     return d;
   });
 }
+/** A prize by id, from the wheel or the box (ids are unique across both). */
+export const findPrize = (s, id) => s.prizes.find(p => p.id === id) || s.boxPrizes.find(p => p.id === id);
 /** Change one student by id. */
 export function updateKid(id, fn) {
   update(d => { const k = d.kids.find(x => x.id === id); if (k) fn(k, d); });
@@ -53,6 +58,24 @@ export function boardView(s) {
 export function starterPrizes() {
   return STARTER.map(p => ({ ...p, id: uid(), img: null, imagePath: null }));
 }
+export function starterBoxPrizes() {
+  return STARTER_BOX.map(p => ({ ...p, id: uid(), img: null, imagePath: null }));
+}
+/**
+ * Bring an untouched starter box up to today's twelve 3D toys:
+ * the first starter list (stickers and activities) becomes the toys, keeping its ids so cloud mode saves small row updates;
+ * a box with exactly the first six toys gets the newer six added. Anything the teacher changed stays as it is.
+ */
+export function upgradeBoxPrizes(list) {
+  const same = (ref, match) => list.length === ref.length && list.every((p, i) => !p.img && !p.imagePath && match(p, ref[i]));
+  const more = () => STARTER_BOX.slice(list.length).map(p => ({ ...p, id: uid(), img: null, imagePath: null }));
+  if (same(OLD_STARTER_BOX, (p, [name, icon]) => p.name === name && p.icon === icon)) {
+    return [...list.map((p, i) => ({ ...p, ...STARTER_BOX[i] })), ...more()];
+  }
+  if (same(FIRST_TOY_BOX, (p, t) => p.name === t.name && p.icon === t.icon)) return [...list, ...more()];
+  return list;
+}
+export const cleanGame = v => (GAMES.includes(v) ? v : 'both');
 export function newKid(name, i, extra = {}) {
   return {
     id: uid(), name, color: KID_PAINTS[i % KID_PAINTS.length], stars: 0, spent: 0, won: 0,
@@ -62,7 +85,7 @@ export function newKid(name, i, extra = {}) {
   };
 }
 export function defaults() {
-  return { kids: [], prizes: starterPrizes(), perSpin: 5, free: false, sound: true, active: null, teacherName: '' };
+  return { kids: [], prizes: starterPrizes(), boxPrizes: starterBoxPrizes(), game: 'both', perSpin: 5, free: false, sound: true, active: null, teacherName: '' };
 }
 
 /* ---------- cleaning data from storage (guest localStorage and Postgres rows share this) ---------- */
@@ -149,6 +172,22 @@ export function setOnBoard(id, on) {
   });
   return true;
 }
+/**
+ * Rewards sessions are one-on-one: put only this student on the board.
+ * A student with nothing from today starts fresh (stars and the session's prize list cleared);
+ * coming back to them later the same day keeps what they earned.
+ */
+export function startSession(id) {
+  const day = todayKey();
+  update(d => {
+    const k = d.kids.find(x => x.id === id);
+    if (!k) return;
+    d.kids.forEach(x => { x.onBoard = x.id === id; });
+    const today = !!k.starDays?.[day] || k.wins.slice(0, k.won || 0).some(w => dayKey(w.at) === day);
+    if (!today) { k.stars = 0; k.spent = 0; k.won = 0; }
+    d.active = id;
+  });
+}
 export function renameKid(id, name) {
   const v = name.trim().slice(0, NAME_MAX);
   if (!v) return;
@@ -160,12 +199,14 @@ export function freshPrizeLook(prizes) {
   const icon = ICON_KEYS.find(ic => !prizes.some(p => p.icon === ic)) || 'star';
   return { color, icon };
 }
-export function addPrize() {
+/** Add a prize to the wheel (`list` 'prizes') or the mystery box ('boxPrizes'). The box adds a 3D toy it doesn't hold yet. */
+export function addPrize(list = 'prizes') {
   const s = board.get();
-  if (s.prizes.length >= MAX_PRIZES) return null;
-  const { color, icon } = freshPrizeLook(s.prizes);
-  const prize = { id: uid(), name: 'New prize', icon, color, img: null, imagePath: null };
-  update(d => { d.prizes.push(prize); });
+  if (s[list].length >= MAX_PRIZES) return null;
+  const toy = list === 'boxPrizes' && TOY_KEYS.find(t => !s.boxPrizes.some(p => p.icon === t));
+  const { color, icon } = toy ? { color: TOYS[toy].color, icon: toy } : freshPrizeLook(s[list]);
+  const prize = { id: uid(), name: toy ? TOYS[toy].name : 'New prize', icon, color, img: null, imagePath: null };
+  update(d => { d[list].push(prize); });
   return prize;
 }
 
@@ -184,13 +225,16 @@ export function loadGuest() {
       : [];
     let seen = 0; // never more than 8 on the board
     kids.forEach(k => { if (k.onBoard && ++seen > MAX_KIDS) k.onBoard = false; });
-    const prizes = Array.isArray(s.prizes) ? s.prizes.filter(p => p && typeof p.name === 'string').slice(0, MAX_PRIZES).map(p => ({
-      id: String(p.id || uid()), name: p.name.slice(0, NAME_MAX), icon: ICONS[p.icon] ? p.icon : 'star', color: PAINTS[p.color] ? p.color : 'yellow',
+    const cleanPrizes = list => (Array.isArray(list) ? list.filter(p => p && typeof p.name === 'string').slice(0, MAX_PRIZES).map(p => ({
+      id: String(p.id || uid()), name: p.name.slice(0, NAME_MAX), icon: cleanIcon(p.icon), color: PAINTS[p.color] ? p.color : 'yellow',
       img: validImg(p.img) ? p.img : null, imagePath: null,
-    })) : [];
+    })) : []);
+    const prizes = cleanPrizes(s.prizes), boxPrizes = upgradeBoxPrizes(cleanPrizes(s.boxPrizes));
     return {
       kids,
       prizes: prizes.length >= MIN_PRIZES ? prizes : d.prizes,
+      boxPrizes: boxPrizes.length >= MIN_PRIZES ? boxPrizes : d.boxPrizes,
+      game: cleanGame(s.game),
       perSpin: clamp(parseInt(s.perSpin, 10) || 5, 1, 10),
       free: !!s.free, sound: s.sound !== false, active: s.active || null,
       teacherName: str(s.teacherName, 40),
@@ -207,8 +251,9 @@ export function startGuestSave() {
     const s = board.get();
     if (!s) return;
     try {
-      const { kids, prizes, perSpin, free, sound, active, teacherName } = s;
-      localStorage.setItem(GUEST_KEY, JSON.stringify({ kids, prizes: prizes.map(({ imagePath, ...p }) => p), perSpin, free, sound, active, teacherName }));
+      const { kids, prizes, boxPrizes, game, perSpin, free, sound, active, teacherName } = s;
+      const noPath = list => list.map(({ imagePath, ...p }) => p);
+      localStorage.setItem(GUEST_KEY, JSON.stringify({ kids, prizes: noPath(prizes), boxPrizes: noPath(boxPrizes), game, perSpin, free, sound, active, teacherName }));
       if (failed) { failed = false; setNote(''); }
     } catch (e) {
       const full = e && (e.name === 'QuotaExceededError' || e.code === 22);

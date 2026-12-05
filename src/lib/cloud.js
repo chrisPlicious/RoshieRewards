@@ -1,21 +1,34 @@
 import { supabase, PHOTO_BUCKET } from './supabase';
-import { board, update, defaults, loadGuest, starterPrizes, setSync, cleanKid } from './board';
-import { PAINTS, ICONS, MAX_KIDS, MAX_STUDENTS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, uid, isUuid } from './constants';
+import { board, update, defaults, loadGuest, starterPrizes, starterBoxPrizes, upgradeBoxPrizes, cleanGame, findPrize, setSync, setNote, cleanKid } from './board';
+import { PAINTS, cleanIcon, MAX_KIDS, MAX_STUDENTS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, uid, isUuid } from './constants';
 import { stable } from './stable';
 
 const SIGNED_URL_TTL = 60 * 60 * 24 * 7;
 const KID_COLS = 'id, user_id, position, name, color, stars, spent, won, on_board, level, birthday, guardian, contact, about, goals, history, wins, star_days, life_stars, life_won';
 
+/**
+ * Does the database have the mystery-box columns (prizes.kind, boards.reward_game)?
+ * A database from before that migration still loads and saves everything else; only the box and the prize game stay unsaved.
+ */
+let boxCols = true;
+const missingColumn = e => e?.code === '42703' || e?.code === 'PGRST204';
+
 /** Board state -> the rows we keep in Postgres. Rows are compared with stable() so key order never matters. */
 function toRows(userId, s) {
+  const prizeRows = (list, kind) => list.map((p, i) => ({
+    id: p.id, user_id: userId, ...(boxCols ? { kind } : {}), position: i, name: p.name, icon: p.icon, color: p.color, image_path: p.imagePath || null,
+  }));
   return {
-    board: { user_id: userId, per_spin: s.perSpin, free_spins: s.free, sound: s.sound, active_kid: isUuid(s.active) ? s.active : null, teacher_name: s.teacherName || '' },
+    board: {
+      user_id: userId, per_spin: s.perSpin, free_spins: s.free, sound: s.sound, active_kid: isUuid(s.active) ? s.active : null, teacher_name: s.teacherName || '',
+      ...(boxCols ? { reward_game: s.game } : {}),
+    },
     kids: s.kids.map((k, i) => ({
       id: k.id, user_id: userId, position: i, name: k.name, color: k.color, stars: k.stars, spent: k.spent, won: k.won,
       on_board: k.onBoard, level: k.level, birthday: k.birthday || null, guardian: k.guardian, contact: k.contact, about: k.about,
       goals: k.goals, history: k.history, wins: k.wins, star_days: k.starDays, life_stars: k.lifeStars, life_won: k.lifeWon,
     })),
-    prizes: s.prizes.map((p, i) => ({ id: p.id, user_id: userId, position: i, name: p.name, icon: p.icon, color: p.color, image_path: p.imagePath || null })),
+    prizes: boxCols ? [...prizeRows(s.prizes, 'wheel'), ...prizeRows(s.boxPrizes, 'box')] : prizeRows(s.prizes),
   };
 }
 
@@ -35,18 +48,27 @@ function adoptGuestBoard(local) {
     ...local,
     kids: local.kids.map(k => ({ ...k, id: fresh(k.id) })),
     prizes: local.prizes.map(p => ({ ...p, id: fresh(p.id), imagePath: null })),
+    boxPrizes: local.boxPrizes.map(p => ({ ...p, id: fresh(p.id), imagePath: null })),
     active: local.active ? fresh(local.active) : null,
   };
 }
 
 /** Load the signed-in teacher's board. Returns { state, base } where base is what the database already holds. */
 export async function loadCloud(user) {
-  const [b, k, p] = await Promise.all([
-    supabase.from('boards').select('user_id, per_spin, free_spins, sound, active_kid, teacher_name').eq('user_id', user.id).maybeSingle(),
+  const read = withBox => Promise.all([
+    supabase.from('boards').select(`user_id, per_spin, free_spins, sound, active_kid, teacher_name${withBox ? ', reward_game' : ''}`).eq('user_id', user.id).maybeSingle(),
     supabase.from('kids').select(KID_COLS).eq('user_id', user.id).order('position'),
-    supabase.from('prizes').select('id, user_id, position, name, icon, color, image_path').eq('user_id', user.id).order('position'),
+    supabase.from('prizes').select(`id, user_id, ${withBox ? 'kind, ' : ''}position, name, icon, color, image_path`).eq('user_id', user.id).order('position'),
   ]);
-  for (const r of [b, k, p]) if (r.error) throw r.error;
+  let rows = await read(true);
+  boxCols = !rows.some(r => missingColumn(r.error));
+  if (!boxCols) {
+    console.warn('[tools] the database has no mystery-box columns yet (apply migration mystery_box); the box will not be saved');
+    rows = await read(false);
+  }
+  const [b, k, p] = rows;
+  for (const r of rows) if (r.error) throw r.error;
+  if (!boxCols) setNote('Mystery box prizes and the prize game can’t be saved to your account yet. Everything else saves as usual.', true);
 
   // Brand-new teacher: start from this browser's guest workspace if there is one, otherwise the starter board.
   if (!b.data && !k.data.length && !p.data.length) {
@@ -61,6 +83,10 @@ export async function loadCloud(user) {
     if (!error) data.forEach(d => { if (d.signedUrl) signed.set(d.path, d.signedUrl); });
   }
 
+  const prizesOf = kind => p.data.filter(r => (r.kind || 'wheel') === kind).slice(0, MAX_PRIZES).map(r => ({
+    id: r.id, name: (r.name ?? '').slice(0, NAME_MAX), icon: cleanIcon(r.icon), color: PAINTS[r.color] ? r.color : 'yellow',
+    img: r.image_path ? signed.get(r.image_path) || null : null, imagePath: r.image_path || null,
+  }));
   let seen = 0;
   const state = {
     kids: k.data.slice(0, MAX_STUDENTS).map((r, i) => {
@@ -72,10 +98,9 @@ export async function loadCloud(user) {
       if (kid.onBoard && ++seen > MAX_KIDS) kid.onBoard = false;
       return kid;
     }),
-    prizes: p.data.slice(0, MAX_PRIZES).map(r => ({
-      id: r.id, name: (r.name ?? '').slice(0, NAME_MAX), icon: ICONS[r.icon] ? r.icon : 'star', color: PAINTS[r.color] ? r.color : 'yellow',
-      img: r.image_path ? signed.get(r.image_path) || null : null, imagePath: r.image_path || null,
-    })),
+    prizes: prizesOf('wheel'),
+    boxPrizes: upgradeBoxPrizes(prizesOf('box')),
+    game: cleanGame(b.data?.reward_game),
     perSpin: clamp(b.data?.per_spin || 5, 1, 10),
     free: !!b.data?.free_spins,
     sound: b.data ? b.data.sound !== false : true,
@@ -85,6 +110,7 @@ export async function loadCloud(user) {
   // What the database holds right now; anything we cleaned up above differs and gets re-saved.
   const base = baseFrom({ board: b.data, kids: k.data, prizes: p.data });
   if (state.prizes.length < MIN_PRIZES) state.prizes = starterPrizes();
+  if (state.boxPrizes.length < MIN_PRIZES) state.boxPrizes = starterBoxPrizes(); // boards from before the mystery box
   return { state, base, fresh: false };
 }
 
@@ -114,15 +140,15 @@ export function startCloudSync(user, base) {
   const schedule = ms => { if (stopped) return; clearTimeout(timer); timer = setTimeout(run, ms); status(); };
 
   function startUploads(s) {
-    for (const p of s.prizes) {
+    for (const p of boxCols ? [...s.prizes, ...s.boxPrizes] : s.prizes) { // no row to keep a box photo's path in without the migration
       if (!p.img || !p.img.startsWith('data:') || p.imagePath || uploading.get(p.id) === p.img) continue;
       const img = p.img, id = p.id;
       uploading.set(id, img);
       uploadPhoto(userId, id, img).then(path => {
         uploading.delete(id);
-        const cur = board.get()?.prizes.find(x => x.id === id);
+        const s1 = board.get(), cur = s1 && findPrize(s1, id);
         if (stopped || !cur || cur.img !== img) { removePhotos([path]); status(); return; }
-        update(d => { const q = d.prizes.find(x => x.id === id); if (q) q.imagePath = path; });
+        update(d => { const q = findPrize(d, id); if (q) q.imagePath = path; });
       }, err => {
         uploading.delete(id);
         console.warn('[tools] photo upload failed', err);

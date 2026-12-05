@@ -30,6 +30,48 @@ export const STARTER = [
   { name: 'Super high five', icon: 'hand',    color: 'blue' },
 ];
 
+/**
+ * 3D toys for the mystery box, drawn by src/lib/toy3d.js. A prize shows one when its `icon` is one of these keys
+ * (they share the `icon` column, so keys stay under its 16-character limit). `color` is the toy's own paint;
+ * the prize's color repaints the toy's main part (the fur, the frosting, the robot...).
+ */
+export const TOYS = {
+  'toy-fuzzle': { name: 'Fuzzle',         color: 'purple' },
+  'toy-scoops': { name: 'Triple scoop',   color: 'teal' },
+  'toy-donut':  { name: 'Sprinkle donut', color: 'pink' },
+  'toy-robot':  { name: 'Robo buddy',     color: 'sky' },
+  'toy-dino':   { name: 'Baby dino',      color: 'lime' },
+  'toy-duck':   { name: 'Rubber ducky',   color: 'yellow' },
+  'toy-trophy': { name: 'Golden trophy',  color: 'blue' },
+  'toy-star':   { name: 'Lucky star',     color: 'yellow' },
+  'toy-medal':  { name: 'Gold medal',     color: 'red' },
+  'toy-cupcake':{ name: 'Berry cupcake',  color: 'pink' },
+  'toy-boba':   { name: 'Boba tea',       color: 'green' },
+  'toy-teddy':  { name: 'Teddy bear',     color: 'orange' },
+};
+export const TOY_KEYS = Object.keys(TOYS);
+export const isToy = icon => Object.hasOwn(TOYS, icon);
+/** A stored `icon` value we can draw: a sticker picture or a 3D toy. */
+export const cleanIcon = icon => (Object.hasOwn(ICONS, icon) || isToy(icon) ? icon : 'star');
+/** What a prize's picture is called, for screen readers. */
+export const pictureName = icon => (isToy(icon) ? `3D ${TOYS[icon].name}` : ICONS[icon] || 'Star sticker');
+
+/** What's hidden in the mystery box until the teacher writes their own: all twelve 3D toys (a full box). */
+export const STARTER_BOX = TOY_KEYS.map(icon => ({ name: TOYS[icon].name, icon, color: TOYS[icon].color }));
+/** The first starter box had only the first six toys. A box still holding exactly those gets the other six added. */
+export const FIRST_TOY_BOX = STARTER_BOX.slice(0, 6);
+
+/** The box's first starter list, before the toys. A board still holding exactly this gets the toys instead. */
+export const OLD_STARTER_BOX = [
+  ['Golden sticker', 'star'], ["Teacher's helper", 'crown'], ['Pick a game', 'gamepad'],
+  ['Choose a song', 'music'], ['Free time', 'clock'], ['Balloon', 'balloon'],
+];
+
+/** Reward systems: 'wheel' (5 stars = a spin), 'box' (no stars, open a mystery box). 'both' = not picked yet. */
+export const GAMES = ['both', 'wheel', 'box'];
+/** Box colors that keep white question marks and the gold ribbon readable. */
+export const BOX_PAINTS = ['purple', 'red', 'blue', 'pink', 'green'];
+
 export const KID_PAINTS = ['red', 'green', 'purple', 'orange', 'blue', 'pink', 'teal', 'yellow'];
 export const GIFT_COLORS = ['#DC3B26', '#7A4CC2', '#23874A', '#F7801E', '#2A5CD6', '#F0609E'];
 export const MAX_PRIZES = 12;

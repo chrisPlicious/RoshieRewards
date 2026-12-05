@@ -1,6 +1,6 @@
 # Teacher Rosh Tools
 
-An all-in-one workspace for a kids' English teacher: **Rewards** (star board and prize wheel), **Scheduler**, **Notes**, **Lesson Planner** and **Students** with progress. After signing in you land on a menu page and pick a tool. Press **N** in any tool for a sticky note that saves itself under today's date. React + Vite, with Supabase for teacher accounts.
+An all-in-one workspace for a kids' English teacher: **Rewards** (one-on-one sessions: pick the star wheel or the no-stars mystery boxes (pick 1 of 3), then the student), **Scheduler**, **Notes**, **Lesson Planner** and **Students** with progress. After signing in you land on a menu page and pick a tool. Press **N** in any tool for a sticky note that saves itself under today's date. React + Vite, with Supabase for teacher accounts.
 
 ## Run it
 
@@ -28,9 +28,9 @@ The database schema is in `supabase/migrations/`:
 
 | Table / bucket | Holds |
 | --- | --- |
-| `boards` | one row per teacher: star goal, free spins, sound, whose turn, teacher name |
+| `boards` | one row per teacher: star goal, free spins, sound, whose turn, teacher name, last reward pick (`reward_game`: wheel or box) |
 | `kids` | the student list: name, color, Rewards stars, on-board switch, level, birthday, parent, contact, about, goals, lesson history, prizes won, stars per day, lifetime totals |
-| `prizes` | name, picture, color, photo path, order |
+| `prizes` | wheel and mystery-box prizes (`kind`): name, picture, color, photo path, order |
 | `notes` | notes and quick notes: title, text, color, pinned, where it was written |
 | `lessons` | lesson plans: status, date, level, students, objectives, vocabulary, activities, materials, homework, reflection |
 | `events` | calendar: kind, color, start/end, all-day, weekly repeat, students, linked lesson plan, location, notes, taught dates |

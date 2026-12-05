@@ -1,10 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { PAINTS, PAINT_KEYS, ICONS, ICON_KEYS, MAX_KIDS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp } from '../lib/constants';
-import { ui, update, addKid, addPrize, renameKid, starterPrizes, setOnBoard } from '../lib/board';
+import { PAINTS, PAINT_KEYS, ICONS, ICON_KEYS, TOYS, TOY_KEYS, MAX_PRIZES, MIN_PRIZES, NAME_MAX, clamp, isToy, pictureName } from '../lib/constants';
+import { ui, update, addPrize, renameKid, starterPrizes, starterBoxPrizes, findPrize } from '../lib/board';
 import { useStore } from '../lib/store';
 import { setPrizePhoto, addPhotoPrizes } from '../lib/prizePhotos';
 import { announce } from '../lib/announce';
 import { Icon, MiniStar } from './Bits';
+import { ToyPic } from './Toy';
+
+/** A name the teacher hasn't really chosen: picking a 3D toy may replace it with the toy's own name. */
+const PLACEHOLDER_NAMES = new Set(['', 'New prize', 'Prize', ...TOY_KEYS.map(t => TOYS[t].name)]);
+
+const LIST_WORD = { prizes: 'wheel', boxPrizes: 'box' };
 
 /** Text field that keeps the teacher's typing while focused and follows the board otherwise. */
 function NameField({ value, onType, onCommit, ...rest }) {
@@ -33,20 +39,26 @@ const SYNC_TEXT = {
   idle: '',
 };
 
-/** The notebook-paper drawer: prizes, kids on the board, star goal, keyboard help, start over. */
-export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClose, onSound, onOpenSettings }) {
+/**
+ * The notebook-paper drawer: prizes, the session's student, star goal, keyboard help, start over.
+ * `game` is today's reward system ('wheel' or 'box'): its prize list comes first, and the box has no star goal.
+ */
+export default function Workshop({ s, game = 'wheel', open, mode, wsRef, pop, setPop, onClose, onSound, onOpenSettings, onChangeStudent }) {
   const { note, sync } = useStore(ui);
-  const offBoard = all.filter(k => !k.onBoard);
   const bodyRef = useRef(null);
   const popRef = useRef(null);
   const fileOne = useRef(null);
   const fileMany = useRef(null);
   const photoTarget = useRef(null);
+  const manyTarget = useRef('prizes');
   const [armed, setArmed] = useState(null);
   const armT = useRef(0);
   const [dropRow, setDropRow] = useState(null);
-  const [dropping, setDropping] = useState(false);
-  const P = s.prizes, K = s.kids;
+  const [dropping, setDropping] = useState(null); // the list a drop would add to, or null
+  const [noteAt, setNoteAt] = useState('prizes'); // which prize list the photo message belongs to
+  const P = s.prizes, B = s.boxPrizes, K = s.kids;
+  const boxMode = game === 'box';
+  const mine = boxMode ? 'boxPrizes' : 'prizes';
 
   useEffect(() => () => clearTimeout(armT.current), []);
   useEffect(() => { if (!open) setArmed(null); }, [open]);
@@ -90,37 +102,61 @@ export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClo
     const btns = [...popRef.current.querySelectorAll('[data-icon],[data-paint]')];
     const idx = btns.indexOf(document.activeElement);
     if (idx < 0) return;
-    const map = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 5, ArrowUp: -5 };
-    if (map[e.key] !== undefined) { e.preventDefault(); btns[clamp(idx + map[e.key], 0, btns.length - 1)].focus(); }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      btns[clamp(idx + (e.key === 'ArrowRight' ? 1 : -1), 0, btns.length - 1)].focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      // the toys sit in rows of four above the five-wide pictures, so find the nearest button straight below/above
+      e.preventDefault();
+      const dir = e.key === 'ArrowDown' ? 1 : -1, at = btns[idx].getBoundingClientRect();
+      const cx = at.left + at.width / 2, cy = at.top + at.height / 2;
+      let best = null, bestScore = Infinity;
+      for (const b of btns) {
+        const r = b.getBoundingClientRect(), dy = (r.top + r.height / 2 - cy) * dir;
+        if (dy < 4) continue;
+        const score = dy + Math.abs(r.left + r.width / 2 - cx) * 2;
+        if (score < bestScore) { bestScore = score; best = b; }
+      }
+      best?.focus();
+    }
   };
   const pickPaint = key => {
     const p = pop;
     update(d => {
-      const t = p.kind === 'kpaint' ? d.kids.find(k => k.id === p.id) : d.prizes.find(x => x.id === p.id);
+      const t = p.kind === 'kpaint' ? d.kids.find(k => k.id === p.id) : findPrize(d, p.id);
       if (t) t.color = key;
     });
     closePopTo(p);
   };
   const pickIcon = key => {
     const p = pop;
-    update(d => { const t = d.prizes.find(x => x.id === p.id); if (t) { t.icon = key; t.img = null; t.imagePath = null; } });
+    update(d => {
+      const t = findPrize(d, p.id);
+      if (!t) return;
+      t.icon = key; t.img = null; t.imagePath = null;
+      if (isToy(key)) {
+        // a toy comes in its own colors and, unless the teacher named the prize, with its own name
+        t.color = TOYS[key].color;
+        if (PLACEHOLDER_NAMES.has(t.name.trim())) t.name = TOYS[key].name;
+      }
+    });
     closePopTo(p);
   };
   const removePhoto = () => {
     const p = pop;
-    update(d => { const t = d.prizes.find(x => x.id === p.id); if (t) { t.img = null; t.imagePath = null; } });
+    update(d => { const t = findPrize(d, p.id); if (t) { t.img = null; t.imagePath = null; } });
     closePopTo(p);
   };
 
   let popBody = null;
   if (pop) {
     if (pop.kind !== 'icon') {
-      const cur = pop.kind === 'kpaint' ? K.find(k => k.id === pop.id)?.color : P.find(p => p.id === pop.id)?.color;
+      const cur = pop.kind === 'kpaint' ? K.find(k => k.id === pop.id)?.color : findPrize(s, pop.id)?.color;
       popBody = PAINT_KEYS.map(pk => (
         <button key={pk} type="button" className="paint-btn" data-paint={pk} style={{ '--c': PAINTS[pk].c }} aria-label={PAINTS[pk].name} aria-pressed={pk === cur} onClick={() => pickPaint(pk)} />
       ));
     } else {
-      const pz = P.find(p => p.id === pop.id);
+      const pz = findPrize(s, pop.id);
       if (pz) {
         const c = PAINTS[pz.color];
         popBody = (
@@ -130,6 +166,21 @@ export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClo
             </button>
             {pz.img && (
               <button type="button" className="pop-wide plain" data-noimg onClick={removePhoto}><Icon id="i-trash" />Remove photo</button>
+            )}
+            {B.some(x => x.id === pz.id) && (
+              <>
+                <p className="pop-or">{pz.img ? 'or use a 3D toy instead:' : 'or pick a 3D toy:'}</p>
+                <div className="pop-toys">
+                  {TOY_KEYS.map(t => (
+                    <button
+                      key={t} type="button" className="toy-btn" data-icon={t} style={{ '--c': PAINTS[TOYS[t].color].c }}
+                      aria-label={`3D ${TOYS[t].name}`} aria-pressed={!pz.img && t === pz.icon} onClick={() => pickIcon(t)}
+                    >
+                      <ToyPic toy={t} color={!pz.img && t === pz.icon ? pz.color : TOYS[t].color} />
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             <p className="pop-or">{pz.img ? 'or use a picture instead:' : 'or pick a picture:'}</p>
             {ICON_KEYS.map(ic => (
@@ -146,148 +197,159 @@ export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClo
   /* ---- photos ---- */
   const photoOnto = async (id, file) => {
     const p = pop;
+    setNoteAt(B.some(x => x.id === id) ? 'boxPrizes' : 'prizes');
     if (await setPrizePhoto(id, file)) {
       setPop(null);
       focusLater(`[data-act="icon"][data-id="${id}"]`);
     } else if (p) focusLater(anchorSel(p));
   };
-  const photosAsPrizes = async files => {
-    const last = await addPhotoPrizes(files);
+  const photosAsPrizes = async (files, list) => {
+    setNoteAt(list);
+    const last = await addPhotoPrizes(files, list);
     if (last) focusLater(`[data-act="pname"][data-id="${last}"]`);
   };
   const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  const rowOf = e => e.target.closest?.('#prizeRows .row')?.dataset.id || null;
+  const rowOf = e => e.target.closest?.('.prize-rows .row')?.dataset.id || null;
+  /** Photos dropped on a prize section join that list; anywhere else in the drawer, today's list. */
+  const listOf = e => e.target.closest?.('[data-list]')?.dataset.list || mine;
+
+  /** One prize list (the wheel's or the box's): rows to edit, then add buttons. */
+  const prizeList = (list, items) => {
+    const word = LIST_WORD[list];
+    const full = items.length >= MAX_PRIZES;
+    return (
+      <>
+        <p className={'ws-note' + (note?.warn ? ' warn' : '')} role="status" hidden={!note || noteAt !== list}>{note?.msg}</p>
+        <ol className="rows prize-rows">
+          {items.map((p, i) => {
+            const c = PAINTS[p.color];
+            const delKey = `pdel:${p.id}`;
+            return (
+              <li key={p.id} className={'row' + (dropRow === p.id ? ' drop-on' : '')} data-id={p.id}>
+                <button className="paint-btn" type="button" data-act="paint" data-id={p.id} style={{ '--c': c.c }} aria-label={`Color: ${c.name}. Change color`} aria-haspopup="true" onClick={() => togglePop('paint', p.id)} />
+                <button
+                  className={'icon-btn' + (p.img ? ' has-photo' : isToy(p.icon) ? ' is-toy' : '')}
+                  type="button" data-act="icon" data-id={p.id}
+                  style={{ '--c': c.c, '--t': c.t, ...(p.img ? { backgroundImage: `url("${p.img}")` } : {}) }}
+                  aria-label={`Picture: ${p.img ? 'your photo' : pictureName(p.icon)}. Change picture or upload a photo`}
+                  aria-haspopup="true"
+                  onClick={() => togglePop('icon', p.id)}
+                >
+                  {!p.img && isToy(p.icon)
+                    ? <ToyPic toy={p.icon} color={p.color} />
+                    : <svg viewBox="0 0 48 48" aria-hidden="true"><use href={`#i-${p.icon}`} /></svg>}
+                </button>
+                <NameField
+                  data-act="pname" data-id={p.id} value={p.name} placeholder="Prize name" aria-label={`${word === 'box' ? 'Box prize' : 'Prize'} ${i + 1} name`}
+                  onType={v => update(d => { const t = findPrize(d, p.id); if (t) t.name = v.slice(0, NAME_MAX); })}
+                  onCommit={v => { if (!v.trim()) update(d => { const t = findPrize(d, p.id); if (t) t.name = 'Prize'; }); }}
+                />
+                <button
+                  className={'del' + (armed === delKey ? ' armed' : '')}
+                  type="button" data-act="pdel"
+                  aria-label={armed === delKey ? `Tap again to remove ${p.name || 'this prize'}` : `Remove ${p.name || 'prize'}`}
+                  disabled={items.length <= MIN_PRIZES}
+                  onClick={() => confirmTwice(delKey, () => update(d => { d[list] = d[list].filter(x => x.id !== p.id); }))}
+                >
+                  <Icon id="i-trash" />
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="add-pair">
+          <button className="add" type="button" disabled={full} onClick={() => { const p = addPrize(list); if (p) focusLater(`[data-act="pname"][data-id="${p.id}"]`, true); }}>
+            <Icon id="i-plus" /><span>{full ? `The ${word} is full (${MAX_PRIZES})` : 'Add a prize'}</span>
+          </button>
+          <button className="add" type="button" disabled={full} onClick={() => { manyTarget.current = list; fileMany.current.value = ''; fileMany.current.click(); }}>
+            <Icon id="i-photo" /><span>Add prizes from photos</span>
+          </button>
+        </div>
+      </>
+    );
+  };
 
   return (
     <aside
       ref={wsRef}
-      className={'workshop' + (open ? ' open' : '') + (dropping ? ' dropping' : '')}
+      className={'workshop' + (open ? ' open' : '')}
       id="workshop"
-      aria-label="Prizes and kids"
+      aria-label="Prizes and student"
       inert={!open}
       onDragOver={e => {
         if (!hasFiles(e)) return;
         e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
         const row = rowOf(e);
-        setDropRow(row); setDropping(!row);
+        setDropRow(row); setDropping(row ? null : listOf(e));
       }}
-      onDragLeave={e => { if (!wsRef.current.contains(e.relatedTarget)) { setDropping(false); setDropRow(null); } }}
+      onDragLeave={e => { if (!wsRef.current.contains(e.relatedTarget)) { setDropping(null); setDropRow(null); } }}
       onDrop={e => {
         if (!hasFiles(e)) return;
         e.preventDefault(); e.stopPropagation();
-        setDropping(false); setDropRow(null);
+        setDropping(null); setDropRow(null);
         const row = rowOf(e);
         if (row && e.dataTransfer.files.length === 1) photoOnto(row, e.dataTransfer.files[0]);
-        else photosAsPrizes([...e.dataTransfer.files]);
+        else photosAsPrizes([...e.dataTransfer.files], listOf(e));
       }}
     >
       <div className="ws-head">
-        <h2>Prizes &amp; kids</h2>
+        <h2>Prizes &amp; student</h2>
         <button className="tool round" id="closeWs" type="button" aria-label="Close" onClick={onClose}><Icon id="i-close" /></button>
       </div>
       <div className="ws-body" ref={bodyRef}>
-        <section className="ws-sec">
-          <h3>Prize wheel</h3>
-          <p className="hint">Write your own prizes. Tap the color or the picture to change it, or upload your own photo. You can also drag photos onto this page.</p>
-          <p className={'ws-note' + (note?.warn ? ' warn' : '')} role="status" hidden={!note}>{note?.msg}</p>
-          <ol className="rows" id="prizeRows">
-            {P.map((p, i) => {
-              const c = PAINTS[p.color];
-              const delKey = `pdel:${p.id}`;
-              return (
-                <li key={p.id} className={'row' + (dropRow === p.id ? ' drop-on' : '')} data-id={p.id}>
-                  <button className="paint-btn" type="button" data-act="paint" data-id={p.id} style={{ '--c': c.c }} aria-label={`Color: ${c.name}. Change color`} aria-haspopup="true" onClick={() => togglePop('paint', p.id)} />
-                  <button
-                    className={'icon-btn' + (p.img ? ' has-photo' : '')}
-                    type="button" data-act="icon" data-id={p.id}
-                    style={{ '--c': c.c, '--t': c.t, ...(p.img ? { backgroundImage: `url("${p.img}")` } : {}) }}
-                    aria-label={`Picture: ${p.img ? 'your photo' : ICONS[p.icon]}. Change picture or upload a photo`}
-                    aria-haspopup="true"
-                    onClick={() => togglePop('icon', p.id)}
-                  >
-                    <svg viewBox="0 0 48 48" aria-hidden="true"><use href={`#i-${p.icon}`} /></svg>
-                  </button>
-                  <NameField
-                    data-act="pname" data-id={p.id} value={p.name} placeholder="Prize name" aria-label={`Prize ${i + 1} name`}
-                    onType={v => update(d => { const t = d.prizes.find(x => x.id === p.id); if (t) t.name = v.slice(0, NAME_MAX); })}
-                    onCommit={v => { if (!v.trim()) update(d => { const t = d.prizes.find(x => x.id === p.id); if (t) t.name = 'Prize'; }); }}
-                  />
-                  <button
-                    className={'del' + (armed === delKey ? ' armed' : '')}
-                    type="button" data-act="pdel"
-                    aria-label={armed === delKey ? `Tap again to remove ${p.name || 'this prize'}` : `Remove ${p.name || 'prize'}`}
-                    disabled={P.length <= MIN_PRIZES}
-                    onClick={() => confirmTwice(delKey, () => update(d => { d.prizes = d.prizes.filter(x => x.id !== p.id); }))}
-                  >
-                    <Icon id="i-trash" />
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          <div className="add-pair">
-            <button className="add" type="button" disabled={P.length >= MAX_PRIZES} onClick={() => { const p = addPrize(); if (p) focusLater(`[data-act="pname"][data-id="${p.id}"]`, true); }}>
-              <Icon id="i-plus" /><span>{P.length >= MAX_PRIZES ? `Wheel is full (${MAX_PRIZES})` : 'Add a prize'}</span>
-            </button>
-            <button className="add" type="button" disabled={P.length >= MAX_PRIZES} onClick={() => { fileMany.current.value = ''; fileMany.current.click(); }}>
-              <Icon id="i-photo" /><span>Add prizes from photos</span>
-            </button>
-          </div>
-          <input type="file" ref={fileOne} accept="image/*" hidden onChange={e => { const f = e.target.files[0]; if (f && photoTarget.current) photoOnto(photoTarget.current, f); }} />
-          <input type="file" ref={fileMany} accept="image/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) photosAsPrizes(fs); }} />
-        </section>
+        {(boxMode ? ['boxPrizes', 'prizes'] : ['prizes', 'boxPrizes']).map(list => (
+          <section key={list} className={'ws-sec' + (dropping === list ? ' drop-here' : '')} data-list={list}>
+            {list === 'prizes' ? (
+              <>
+                <h3>Prize wheel</h3>
+                <p className="hint">
+                  {boxMode
+                    ? 'For star wheel lessons. Change rewards on the board to use it.'
+                    : 'Write your own prizes. Tap the color or the picture to change it, or upload your own photo. You can also drag photos onto this page.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <h3>Mystery box</h3>
+                <p className="hint">
+                  {boxMode
+                    ? 'The prizes hiding in the three boxes. Every round the boxes shuffle and get new prizes from this list, all different when it has 3 or more. Tap the color or the picture to change it, upload your own photo, or drag photos onto this page.'
+                    : 'For mystery box lessons. Change rewards on the board to use it.'}
+                </p>
+              </>
+            )}
+            {prizeList(list, list === 'prizes' ? P : B)}
+          </section>
+        ))}
+        <input type="file" ref={fileOne} accept="image/*" hidden onChange={e => { const f = e.target.files[0]; if (f && photoTarget.current) photoOnto(photoTarget.current, f); }} />
+        <input type="file" ref={fileMany} accept="image/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) photosAsPrizes(fs, manyTarget.current); }} />
 
         <section className="ws-sec">
-          <h3>Kids on the board</h3>
-          <p className="hint">One kid for a private lesson, or up to 8 in a group. Taking a kid off the board keeps them in your student list.</p>
+          <h3>Student</h3>
+          <p className="hint">Sessions are one-on-one. Fix the name or color here, or switch to the student you’re teaching next.</p>
           <ol className="rows">
-            {K.map((k, i) => {
+            {K.map(k => {
               const c = PAINTS[k.color];
               return (
-                <li key={k.id} className="row kid">
+                <li key={k.id} className="row kid solo">
                   <button className="paint-btn" type="button" data-act="kpaint" data-id={k.id} style={{ '--c': c.c }} aria-label={`${k.name}'s color: ${c.name}. Change color`} aria-haspopup="true" onClick={() => togglePop('kpaint', k.id)} />
                   <NameField
-                    data-act="kname" data-id={k.id} value={k.name} placeholder="Kid's name" aria-label={`Kid ${i + 1} name`}
+                    data-act="kname" data-id={k.id} value={k.name} placeholder="Student's name" aria-label="Student's name"
                     onType={v => renameKid(k.id, v)}
                   />
-                  <span className="kid-stars" aria-label={`${k.stars} stars`}><MiniStar />{k.stars}</span>
-                  <button
-                    className="del"
-                    type="button" data-act="kdel"
-                    aria-label={`Take ${k.name} off the board`}
-                    title="Take off the board"
-                    disabled={K.length <= 1}
-                    onClick={() => { setOnBoard(k.id, false); announce(`${k.name} is off the board.`); }}
-                  >
-                    <Icon id="i-close" />
-                  </button>
+                  {!boxMode && <span className="kid-stars" aria-label={`${k.stars} stars`}><MiniStar />{k.stars}</span>}
                 </li>
               );
             })}
           </ol>
-          {offBoard.length > 0 && (
-            <div className="roster-pick">
-              <p className="pop-or">Add from your students:</p>
-              <div className="roster-chips">
-                {offBoard.slice(0, 40).map(k => (
-                  <button
-                    key={k.id} type="button" className="roster-chip" style={{ '--c': PAINTS[k.color].c, '--t': PAINTS[k.color].t }}
-                    disabled={K.length >= MAX_KIDS}
-                    onClick={() => { setOnBoard(k.id, true); announce(`${k.name} is on the board.`); }}
-                  >
-                    <Icon id="i-plus" />{k.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <button className="add" type="button" disabled={K.length >= MAX_KIDS} onClick={() => { const k = addKid(); if (k) focusLater(`[data-act="kname"][data-id="${k.id}"]`, true); }}>
-            <Icon id="i-plus" /><span>{K.length >= MAX_KIDS ? `Board is full (${MAX_KIDS})` : 'Add a new kid'}</span>
+          <button className="add" type="button" onClick={onChangeStudent}>
+            <Icon id="i-swap" /><span>Change student</span>
           </button>
         </section>
 
         <section className="ws-sec">
-          <h3>Star goal</h3>
+          <h3>{boxMode ? 'Sound' : 'Star goal'}</h3>
+          {!boxMode && (<>
           <div className="rule">
             <span className="rule-label" id="ruleLabel">Stars for one reward</span>
             <div className="stepper" role="group" aria-labelledby="ruleLabel">
@@ -306,12 +368,13 @@ export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClo
             </div>
           </div>
           <label className="switch">
-            <span>Free spins<small>Kids can spin any time, no stars needed.</small></span>
+            <span>Free spins<small>Your student can spin any time, no stars needed.</small></span>
             <input type="checkbox" checked={s.free} onChange={e => { const v = e.target.checked; update(d => { d.free = v; }); }} />
             <span className="track" aria-hidden="true" />
           </label>
+          </>)}
           <label className="switch">
-            <span>Sound<small>Pops, chimes and the wheel ticking.</small></span>
+            <span>Sound<small>{boxMode ? 'Pops, chimes and the boxes rattling.' : 'Pops, chimes and the wheel ticking.'}</small></span>
             <input type="checkbox" checked={s.sound} onChange={e => onSound(e.target.checked)} />
             <span className="track" aria-hidden="true" />
           </label>
@@ -319,26 +382,37 @@ export default function Workshop({ s, all, open, mode, wsRef, pop, setPop, onClo
 
         <section className="ws-sec">
           <h3>Keyboard</h3>
-          <dl className="keys">
-            <dt><kbd>1</kbd>–<kbd>8</kbd></dt><dd>Give that kid a star</dd>
-            <dt><kbd>Shift</kbd> + <kbd>1</kbd></dt><dd>Take a star back</dd>
-            <dt><kbd>Space</kbd></dt><dd>Claim a reward, then spin</dd>
-          </dl>
+          {boxMode ? (
+            <dl className="keys">
+              <dt><kbd>1</kbd>–<kbd>3</kbd></dt><dd>Pick a box, left to right</dd>
+              <dt><kbd>Space</kbd></dt><dd>Next round: shuffle the boxes</dd>
+            </dl>
+          ) : (
+            <dl className="keys">
+              <dt><kbd>1</kbd></dt><dd>Give a star</dd>
+              <dt><kbd>Shift</kbd> + <kbd>1</kbd></dt><dd>Take a star back</dd>
+              <dt><kbd>Space</kbd></dt><dd>Claim a reward, then spin</dd>
+            </dl>
+          )}
         </section>
 
         <section className="ws-sec">
           <h3>Start over</h3>
-          <p className="hint">New lesson clears everyone's stars and rewards for today's board. Kids, prizes and each student's progress stay.</p>
+          <p className="hint">
+            {boxMode
+              ? 'New session clears this session’s prize list. A new day starts a fresh session by itself. Prizes and the student’s progress stay.'
+              : 'New session clears this session’s stars and prizes. A new day starts a fresh session by itself. Prizes and the student’s progress stay.'}
+          </p>
           <div className="danger">
             <button className={'btn red' + (armed === 'lesson' ? ' armed' : '')} type="button" onClick={() => confirmTwice('lesson', () => {
-              update(d => { d.kids.forEach(k => { k.stars = 0; k.spent = 0; k.won = 0; }); d.active = null; });
-              announce('New lesson. All stars cleared.');
+              update(d => { d.kids.forEach(k => { if (k.onBoard) { k.stars = 0; k.spent = 0; k.won = 0; } }); });
+              announce(boxMode ? 'New session. The prize list is clear.' : 'New session. Stars cleared.');
             })}>
-              {armed === 'lesson' ? 'Tap again to clear all stars' : 'New lesson'}
+              {armed === 'lesson' ? (boxMode ? 'Tap again to clear the list' : 'Tap again to clear the stars') : 'New session'}
             </button>
             <button className={'btn plain' + (armed === 'starter' ? ' armed' : '')} type="button" onClick={() => confirmTwice('starter', () => {
-              update(d => { d.prizes = starterPrizes(); });
-              announce('Starter prizes are back on the wheel.');
+              update(d => { if (boxMode) d.boxPrizes = starterBoxPrizes(); else d.prizes = starterPrizes(); });
+              announce(boxMode ? 'Starter prizes are back in the mystery box.' : 'Starter prizes are back on the wheel.');
             })}>
               {armed === 'starter' ? 'Tap again to replace your prizes' : 'Use starter prizes'}
             </button>

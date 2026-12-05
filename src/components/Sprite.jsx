@@ -84,6 +84,7 @@ export default function Sprite() {
       {/* interface glyphs */}
       <symbol id="i-minus" viewBox="0 0 48 48"><path d="M13 24h22" fill="none" stroke="currentColor" strokeWidth="5.5" strokeLinecap="round" /></symbol>
       <symbol id="i-plus" viewBox="0 0 48 48"><path d="M24 12v24M12 24h24" fill="none" stroke="currentColor" strokeWidth="5.5" strokeLinecap="round" /></symbol>
+      <symbol id="i-swap" viewBox="0 0 48 48"><path d="M9 16h28M30 9l7 7-7 7M39 32H11M18 25l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="4.6" strokeLinecap="round" strokeLinejoin="round" /></symbol>
       <symbol id="i-close" viewBox="0 0 48 48"><path d="M14 14l20 20M34 14L14 34" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" /></symbol>
       <symbol id="i-trash" viewBox="0 0 48 48"><path fill="currentColor" d="M18.5 5h11l1.6 3.5H38a2.2 2.2 0 0 1 0 4.4H10a2.2 2.2 0 0 1 0-4.4h6.9z" /><path fill="currentColor" d="M12 15h24l-2 23.6a4 4 0 0 1-4 3.7H18a4 4 0 0 1-4-3.7z" /></symbol>
       <symbol id="i-sound" viewBox="0 0 48 48"><path fill="currentColor" d="M6 18h7l10-8v28l-10-8H6a2 2 0 0 1-2-2V20a2 2 0 0 1 2-2z" /><path d="M30 17.5a9 9 0 0 1 0 13M35.5 12a16.5 16.5 0 0 1 0 24" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" /></symbol>

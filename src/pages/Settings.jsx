@@ -13,7 +13,11 @@ function downloadBackup() {
   const s = board.get();
   const data = {
     app: 'Teacher Rosh Tools', exported: new Date().toISOString(),
-    students: s.kids, rewards: { prizes: s.prizes.map(({ img, imagePath, ...p }) => p), perSpin: s.perSpin, free: s.free },
+    students: s.kids,
+    rewards: {
+      prizes: s.prizes.map(({ img, imagePath, ...p }) => p), boxPrizes: s.boxPrizes.map(({ img, imagePath, ...p }) => p),
+      game: s.game, perSpin: s.perSpin, free: s.free,
+    },
     notes: notes.get(), lessons: lessons.get(), events: events.get(),
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -25,7 +29,8 @@ function downloadBackup() {
 const KEYS = [
   ['N', 'Quick note, from any tool'], ['Alt + N', 'Quick note while typing in a field'], [`${MOD} + K`, 'Search and jump anywhere'],
   [`${MOD} + \\`, 'Show or hide the sidebar'], ['1 – 5', 'Open a tool from Home'],
-  ['1 – 8', 'Rewards: give that kid a star'], ['Shift + 1', 'Rewards: take a star back'], ['Space', 'Rewards: claim a reward, then spin'],
+  ['1', 'Star wheel: give a star'], ['Shift + 1', 'Star wheel: take a star back'], ['Space', 'Star wheel: claim a reward, then spin'],
+  ['1 – 3', 'Mystery box: pick a box, left to right'], ['Space', 'Mystery box: next round, shuffle the boxes'],
   ['C · T · M · W · L', 'Scheduler: new event, today, month, week, class list'],
 ];
 
@@ -83,7 +88,7 @@ export default function SettingsPage() {
           <div className="sec-head"><h2 id="sKeys"><Keyboard aria-hidden="true" />Keyboard shortcuts</h2></div>
           <dl className="key-list">
             {KEYS.map(([k, v]) => (
-              <div key={k}><dt>{k.split(' ').map((part, i) => (['+', '–', '·'].includes(part) ? <span key={i} className="muted"> {part} </span> : <Kbd key={i}>{part}</Kbd>))}</dt><dd>{v}</dd></div>
+              <div key={v}><dt>{k.split(' ').map((part, i) => (['+', '–', '·'].includes(part) ? <span key={i} className="muted"> {part} </span> : <Kbd key={i}>{part}</Kbd>))}</dt><dd>{v}</dd></div>
             ))}
           </dl>
         </section>

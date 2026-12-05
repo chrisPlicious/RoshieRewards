@@ -49,6 +49,16 @@ export const Sound = {
   earned() { [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, i) => this.marimba(f, i * 0.08, 0.34, 1)); },
   undo() { this.marimba(392, 0, 0.28, 0.5); this.marimba(329.63, 0.09, 0.24, 0.6); },
   bonk() { this.marimba(196, 0, 0.32, 0.35); },
+  /** A cardboard knock while the mystery box shakes. */
+  rattle(vol = 0.3) {
+    const c = this.get(); if (!c) return; const t = c.currentTime;
+    const n = c.createBufferSource(); n.buffer = this.noise;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520 + Math.random() * 260; bp.Q.value = 1.6;
+    const g = c.createGain(); this.env(g, t, vol, 0.07);
+    n.connect(bp).connect(g).connect(this.out); n.start(t); n.stop(t + 0.09);
+  },
+  /** The lid popping off. */
+  burst() { this.pop(0.5); this.pop(0.34, 0.06); [1046.5, 1318.51, 1567.98, 2093].forEach((f, i) => this.marimba(f, 0.04 + i * 0.05, 0.26, 0.8)); },
   whoosh() { [392, 523.25, 659.25].forEach((f, i) => this.marimba(f, i * 0.05, 0.22, 0.5)); },
   win() {
     [[783.99, 0], [1046.5, 0.13], [1318.51, 0.26], [1567.98, 0.39], [1318.51, 0.6], [1567.98, 0.72], [2093, 0.86]].forEach(([f, w]) => this.marimba(f, w, 0.36, 1.2));

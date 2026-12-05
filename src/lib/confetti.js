@@ -73,13 +73,14 @@ export const confetti = {
     }
     start();
   },
-  pop(x, y, n = 36) {
+  /** A cone of confetti shooting up from (x, y). `power` scales the speed, `spread` the cone (1 = the default 225°), `life` is in frames. */
+  pop(x, y, n = 36, { power = 1, spread = 1, life = 140, big = 1 } = {}) {
     if (!ctx) return;
     size(); const C = cols();
     if (reducedMotion()) return still(Math.min(n, 18), C, x, y);
     for (let i = 0; i < n; i++) {
-      const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.25, sp = 4 + Math.random() * 7;
-      parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: Math.random() * 6.3, vr: (Math.random() - 0.5) * 0.3, s: 5 + Math.random() * 6, k: i % 4, c: C[i % C.length], w: Math.random() * 6.3, life: 140 });
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.25 * spread, sp = (4 + Math.random() * 7) * power;
+      parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: Math.random() * 6.3, vr: (Math.random() - 0.5) * 0.3, s: (5 + Math.random() * 6) * big, k: i % 4, c: C[i % C.length], w: Math.random() * 6.3, life });
     }
     start();
   },

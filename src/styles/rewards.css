@@ -283,6 +283,7 @@
   .rows{list-style:none; margin:0; padding:0; display:grid; gap:8px}
   .row{display:grid; grid-template-columns:44px 52px minmax(0,1fr) 44px; gap:10px; align-items:center; padding:8px; border-radius:14px; background:rgba(255,255,255,.94); box-shadow:inset 0 0 0 2px #E2E8F3}
   .row.kid{grid-template-columns:44px minmax(0,1fr) auto 44px}
+  .row.kid.solo{grid-template-columns:44px minmax(0,1fr) auto}
   .field{width:100%; min-width:0; font:700 18px/1.2 var(--text); color:var(--ink); background:var(--field); border:0; border-radius:10px; padding:11px 13px; box-shadow:inset 0 2px 3px rgba(35,28,69,.12)}
   .field::placeholder{color:#6E6890}
   .paint-btn{--c:#DC3B26; width:44px; height:44px; border-radius:50%; border:0; cursor:pointer; background:var(--fibers), var(--c); box-shadow:0 0 0 3px var(--paper), 0 0 0 4.5px rgba(35,28,69,.14), 0 3px 5px rgba(12,24,70,.25)}
@@ -290,6 +291,15 @@
   .icon-btn svg{width:34px; height:34px}
   .icon-btn.has-photo{background-size:cover; background-position:center}
   .icon-btn.has-photo svg{display:none}
+  /* 3D toys sit on white so the toy keeps its own colors; the prize color rings it */
+  .icon-btn.is-toy{background:#fff; box-shadow:inset 0 0 0 3px var(--c), 0 0 0 3px var(--paper), 0 0 0 4.5px rgba(35,28,69,.14), 0 3px 5px rgba(12,24,70,.25)}
+  .icon-btn .toy-pic{width:88%; height:88%}
+  .pop-toys{grid-column:1 / -1; display:grid; grid-template-columns:repeat(4,1fr); gap:8px}
+  .toy-btn{--c:#7A4CC2; height:66px; padding:3px; border:0; border-radius:14px; cursor:pointer; display:grid; place-items:center; background:#fff; box-shadow:inset 0 0 0 3px var(--c), 0 3px 5px rgba(12,24,70,.2); transition:transform .14s var(--pop)}
+  .toy-btn:hover{transform:translateY(-2px) scale(1.04)}
+  .toy-btn .toy-pic{width:60px; height:60px}
+  .toy-pic{display:block; object-fit:contain; pointer-events:none}
+  .toy-pic.wait{border-radius:50%; background:radial-gradient(closest-side, rgba(35,28,69,.16), rgba(35,28,69,0)); animation:toyWait .9s ease-in-out infinite alternate}
   .del{width:44px; height:44px; border-radius:12px; border:0; cursor:pointer; display:grid; place-items:center; color:#A8291A; background:transparent}
   .del svg{width:24px; height:24px}
   .del:hover{background:rgba(168,41,26,.1)}
@@ -341,7 +351,7 @@
   .pop-wide svg{width:22px; height:22px}
   .pop-or{grid-column:1 / -1; margin:4px 2px 0; font:700 14px/1.2 var(--text); color:var(--ink-soft)}
   .row.drop-on{outline:4px dashed var(--sky-ink); outline-offset:2px; background:#EAF2FD}
-  .workshop.dropping .ws-body{outline:5px dashed var(--sky-ink); outline-offset:-10px}
+  .ws-sec.drop-here{outline:5px dashed var(--sky-ink); outline-offset:6px; border-radius:14px}
 
   /* ---------- responsive ---------- */
   @media (min-width:900px){ .app{height:var(--rw-h,100svh)} }
@@ -367,6 +377,7 @@
     .workshop{background:linear-gradient(90deg,transparent 28px,#F2A0A8 28px 30px,transparent 30px), repeating-linear-gradient(180deg,transparent 0 35px,#CFE0F6 35px 37px), var(--paper)}
     .row{grid-template-columns:40px 46px minmax(0,1fr) 36px; gap:8px; padding:6px}
     .row.kid{grid-template-columns:40px minmax(0,1fr) auto 36px}
+    .row.kid.solo{grid-template-columns:40px minmax(0,1fr) auto}
     .row .paint-btn{width:40px; height:40px}
     .row .icon-btn{width:46px; height:46px}
     .row .del{width:36px}
@@ -422,3 +433,162 @@
   .who .lead{margin:0}
   .who-actions{display:flex; flex-wrap:wrap; gap:12px; justify-content:center; margin-top:6px}
 }
+
+/* ---------- mystery box mode: no stars; three boxes, pick one, then they shuffle with new prizes ---------- */
+.rw{
+  .mb-defs{position:absolute; width:0; height:0; overflow:hidden}
+  .mbt{position:relative; width:min(100%,880px,112svh); padding-top:clamp(40px,9svh,100px); container-type:inline-size}
+  .mbt-row{position:relative; width:100%; aspect-ratio:1200/420}
+  .mbt-box{position:absolute; left:0; bottom:0; width:33.333%; height:100%; transform:translateX(calc(var(--slot) * 100%)); transition:transform .38s cubic-bezier(.45,0,.25,1), opacity .35s}
+  .mbt-box.chosen{z-index:2}
+  .mbt-box.away{opacity:0; pointer-events:none}
+  .mbt-hop{position:absolute; inset:0}
+  .mbt-box.up0 .mbt-hop{animation:mbtUpA .38s ease-in-out}
+  .mbt-box.up1 .mbt-hop{animation:mbtUpB .38s ease-in-out}
+  .mbt-box.down0 .mbt-hop{animation:mbtDownA .38s ease-in-out}
+  .mbt-box.down1 .mbt-hop{animation:mbtDownB .38s ease-in-out}
+  .mbt-btn{position:absolute; inset:0 3%; padding:0; border:0; border-radius:24px; background:none; cursor:pointer; -webkit-tap-highlight-color:transparent}
+  .mbt-btn[aria-disabled="true"]{cursor:default}
+  .mbt-btn:focus-visible{outline:4px solid var(--ink); outline-offset:4px}
+
+  .mb-art{position:absolute; inset:0; width:100%; height:100%; overflow:visible; filter:drop-shadow(0 8px 8px rgba(12,24,70,.3)); transform-origin:50% 95%; transition:transform .42s var(--pop)}
+  .mb-art *{transform-box:view-box}
+  .mbt.ready .mbt-btn:hover .mb-art{transform:translateY(-5%) rotate(-2deg)}
+  .mbt-box.chosen .mb-art{transform:scale(1.3)}
+  .mb-q{font-family:var(--display)}
+  .mb-box{transform-origin:200px 382px}
+  .mb-lid{transform-origin:200px 172px}
+  .mb-shadow{transform-origin:200px 392px}
+  .mb-glow{opacity:0; transition:opacity .35s}
+  .mb-rays{transform-origin:200px 196px; opacity:0; transform:scale(.3); transition:opacity .4s, transform .7s var(--pop)}
+  .mb-rays-spin{transform-origin:200px 196px}
+
+  .mbt.ready .mb-box{animation:mbIdle 2.6s ease-in-out infinite; animation-delay:calc(var(--i) * -.85s)}
+  .mbt.ready .mb-shadow{animation:mbShadow 2.6s ease-in-out infinite; animation-delay:calc(var(--i) * -.85s)}
+  .mbt.shake .chosen .mb-box{animation:mbShake 1s ease-in forwards}
+  .mbt.open .chosen .mb-box{animation:mbBurst .65s var(--pop)}
+  .mbt:is(.open,.won) .chosen .mb-lid{animation:mbLid .95s var(--ease-out) forwards}
+  .mbt:is(.open,.won) .chosen .mb-glow{opacity:1}
+  .mbt:is(.open,.won) .chosen .mb-rays{opacity:1; transform:none}
+  .mbt:is(.open,.won) .chosen .mb-rays-spin{animation:sunspin 16s linear infinite}
+
+  /* the opened box's prize, front and center: the board dims (like the wheel) and the prize flies out of the box to the middle */
+  .mb-spot{position:fixed; inset:0; left:var(--rw-left,0px); top:var(--rw-top,0px); z-index:8; display:grid; place-items:center; padding:clamp(12px,3vh,32px) 16px; pointer-events:none; visibility:hidden; transition:visibility 0s linear .45s}
+  .mb-spot .scrim{position:absolute; inset:0; background:rgba(16,28,72,.62); opacity:0; transition:opacity .4s}
+  .mb-spot.show{visibility:visible; pointer-events:auto; transition:none}
+  .mb-spot.show .scrim{opacity:1; transition:opacity .45s .1s}
+  .mb-spot-card{position:relative; display:flex; flex-direction:column; align-items:center; gap:clamp(8px,1.6vh,16px); max-width:min(92vw,680px); transition:opacity .3s}
+  .mb-spot:not(.show) .mb-spot-card{opacity:0}
+  .mb-spot-for{position:relative; z-index:1; max-width:100%; overflow-wrap:anywhere; text-align:center; animation:mbSpotPop .5s var(--pop) .3s both}
+  .mb-spot-art{position:relative; display:grid; place-items:center; animation:mbSpotFly .9s var(--pop) both}
+  .mb-spot-rays{
+    position:absolute; left:50%; top:50%; width:165%; aspect-ratio:1; translate:-50% -50%; border-radius:50%; pointer-events:none;
+    background:repeating-conic-gradient(rgba(255,194,26,.6) 0 8deg, transparent 8deg 15deg, rgba(255,255,255,.5) 15deg 23deg, transparent 23deg 30deg);
+    mask:radial-gradient(closest-side, #000 22%, transparent); animation:sunspin 24s linear infinite;
+  }
+  .mb-spot .mb-name{position:relative; font-size:clamp(28px,4.6vh,50px); animation:mbSpotPop .5s var(--pop) .5s both}
+  .mb-spot .mb-cue{min-height:58px; padding:0 30px 2px; font-size:clamp(22px,3vh,32px)}
+  .mb-medal{
+    position:relative; width:clamp(130px,min(30svh,50vw),240px); aspect-ratio:1; border-radius:50%; display:grid; place-items:center; color:var(--t);
+    background:var(--fibers), var(--c); box-shadow:0 0 0 9px var(--paper), 0 0 0 11px rgba(35,28,69,.1), var(--lift);
+  }
+  .mb-medal svg{width:62%; height:62%}
+  .mb-medal.photo{width:clamp(150px,min(36svh,60vw),300px); background-size:cover; background-position:center; background-color:#fff}
+  /* a 3D toy: a live canvas with a soft spotlight behind it (the canvas has empty room around the toy, so pull it in) */
+  .mb-toy{position:relative; width:clamp(220px,min(56svh,82vw),500px); aspect-ratio:1; margin:-9% 0 -8%}
+  .mb-toy::before{content:''; position:absolute; inset:15%; border-radius:50%; background:radial-gradient(closest-side, rgba(255,255,255,.95), rgba(255,236,170,.6) 60%, rgba(255,236,170,0))}
+  .mb-toy .toy-stage{position:relative; display:block; width:100%; height:100%}
+  .mb-name{max-width:100%; padding:.24em .7em .32em; border-radius:10px; font:400 clamp(22px,4.4cqw,36px)/1.05 var(--display); color:var(--ink); text-align:center; overflow-wrap:anywhere; background:var(--fibers), var(--paper); box-shadow:var(--lift-sm); transform:rotate(-2deg)}
+
+  .mb-cue{
+    position:relative; z-index:3; display:inline-flex; align-items:center; min-height:52px; padding:0 24px 2px; border:0; border-radius:999px; cursor:pointer;
+    font:400 clamp(20px,2vw,28px)/1 var(--display); color:var(--gold-ink);
+    background:radial-gradient(circle at 30% 25%, var(--gold-hi), var(--gold) 55%); box-shadow:0 0 0 4px var(--paper), var(--lift);
+    transform:rotate(-2deg); transition:opacity .25s, transform .3s var(--pop);
+  }
+  .mb-cue:hover{transform:rotate(-2deg) translateY(-2px) scale(1.04)}
+  .mb-cue:focus-visible{outline:4px solid var(--ink); outline-offset:5px}
+  .mb-cue.hide{opacity:0; transform:scale(.6); pointer-events:none}
+
+  /* "Today's rewards" choice: star wheel or mystery box */
+  .choices{display:grid; grid-template-columns:1fr 1fr; gap:clamp(12px,2vw,20px); margin-top:20px}
+  .choice{
+    display:flex; flex-direction:column; align-items:center; gap:10px; padding:16px 12px 16px; border:0; border-radius:18px; cursor:pointer;
+    font:400 clamp(19px,1.9vw,25px)/1.05 var(--display); color:var(--t); background:var(--fibers), var(--c);
+    box-shadow:0 0 0 4px var(--paper), var(--lift); transition:transform .14s var(--pop);
+  }
+  .choice:nth-child(1){transform:rotate(-1.5deg)}
+  .choice:nth-child(2){transform:rotate(1.5deg)}
+  .choice:hover{transform:translateY(-3px) rotate(-1deg) scale(1.03)}
+  .choice:active{transform:scale(.97)}
+  .choice svg{width:clamp(70px,11svh,104px); height:auto; filter:drop-shadow(0 3px 3px rgba(12,24,70,.3))}
+  .choice:nth-child(1) svg{animation:sunspin 10s linear infinite}
+  .choice-name{font-size:clamp(22px,2.2vw,30px)}
+  .choice small{font:700 clamp(15px,1.3vw,17px)/1.2 var(--text); opacity:.94}
+  .choice:focus-visible{outline:4px solid var(--ink); outline-offset:6px}
+  .who.choose{width:min(600px,100%)}
+
+  /* the box board: one student's big box, and their prizes so far */
+  .bx{width:min(100%,1240px); max-height:100%; min-height:0; display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,.7fr); align-items:center; gap:clamp(20px,3vw,48px)}
+  .bx-play{display:flex; flex-direction:column; align-items:center; gap:clamp(6px,1.4vh,14px); min-width:0}
+  .bx-for{position:relative; z-index:4; margin-top:4px; max-width:100%; overflow-wrap:anywhere; text-align:center}
+
+  .bx-list{
+    max-height:100%; min-height:0; overflow:auto; padding:clamp(18px,2.6vh,28px) clamp(16px,2vw,26px); border-radius:8px; color:var(--ink);
+    background:var(--fibers), var(--paper); box-shadow:0 0 0 10px var(--gold), 0 0 0 12px rgba(0,0,0,.08), 0 22px 36px rgba(12,24,70,.4);
+    transform:rotate(1deg); scrollbar-width:thin;
+  }
+  .bx-list h2{margin:0; font:400 clamp(28px,3vw,40px)/1.02 var(--display); color:var(--ink)}
+  .bx-count{margin:8px 0 0; font:700 17px/1.35 var(--text); color:var(--ink-soft)}
+  .bx-chips{list-style:none; margin:14px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:8px}
+  .bx-chip{display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:4px 14px 4px 4px; border-radius:999px; font:700 17px/1.15 var(--text); color:var(--ink); background:#fff; box-shadow:inset 0 0 0 2.5px var(--c), 0 1px 2px rgba(12,32,90,.18)}
+  .bx-chip.new{animation:bxChipIn .6s var(--pop) .9s both}
+  .bx-dot{flex:none; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; color:var(--t); background:var(--fibers), var(--c)}
+  .bx-dot svg{width:66%; height:66%}
+  .bx-dot.photo{background-size:cover; background-position:center; background-color:#fff}
+  .bx-dot.toy{width:40px; height:40px; background:#fff; box-shadow:inset 0 0 0 2px var(--c)}
+  .bx-dot .toy-pic{width:94%; height:94%}
+
+  @media (max-width:520px){ .mbt{padding-top:96px} }
+  @media (max-width:899px){
+    .bx{grid-template-columns:1fr; justify-items:center; max-height:none}
+    .bx-list{width:min(100%,560px); max-height:none; overflow:visible; transform:none; margin-bottom:12px}
+  }
+
+  /* "Who are you teaching?": find or add the session's one student */
+  .who-mode{display:inline-block; margin-left:4px; padding:.12em .55em .18em; border-radius:6px; font-size:.82em; color:var(--ink); background:#FFF1B8; vertical-align:1px}
+  .who-find{display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:14px 0 4px}
+  .who-input{
+    flex:1 1 220px; min-width:0; min-height:56px; padding:0 18px; border:0; border-radius:14px;
+    font:700 20px/1 var(--text); color:var(--ink); background:var(--field); box-shadow:inset 0 0 0 2.5px #D5DEEC;
+  }
+  .who-input::placeholder{color:#8A88A6; font-weight:600}
+  .who-input:focus{outline:none; box-shadow:inset 0 0 0 3px var(--sky-ink)}
+  .who-find .btn{flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .who-kids .roster-chip{padding:0 16px 1px}
+  .who-kids .roster-chip[aria-pressed="true"]{box-shadow:0 0 0 3px var(--paper), 0 0 0 6px var(--ink), var(--lift-sm)}
+  .who-kids .roster-chip:focus-visible{outline:4px solid var(--ink); outline-offset:4px}
+  .who-note{margin:2px 0 0; font:700 16px/1.35 var(--text); color:var(--ink-soft)}
+}
+
+@keyframes mbIdle{0%,60%,100%{transform:none}68%{transform:translateY(-16px) rotate(-3deg)}76%{transform:scale(1.05,.95)}83%{transform:translateY(-7px) rotate(2.5deg)}90%{transform:none}}
+@keyframes mbShadow{0%,60%,100%{transform:none}68%{transform:scale(.86)}76%{transform:scale(1.05)}83%{transform:scale(.94)}90%{transform:none}}
+@keyframes mbShake{
+  0%{transform:none}
+  8%{transform:rotate(-2deg)}16%{transform:rotate(2deg)}
+  24%{transform:rotate(-3.5deg)}32%{transform:rotate(3.5deg) translateY(-2px)}
+  40%{transform:rotate(-5deg) translateY(-5px)}48%{transform:rotate(5deg) translateY(-5px)}
+  56%{transform:rotate(-7deg) translateY(-9px)}64%{transform:rotate(7deg) translateY(-9px)}
+  72%{transform:rotate(-8deg) translateY(-13px)}80%{transform:rotate(8deg) translateY(-13px)}
+  90%{transform:scale(1.1,.88)}100%{transform:scale(1.15,.82)}
+}
+@keyframes mbBurst{0%{transform:scale(1.15,.82)}35%{transform:scale(.93,1.1) translateY(-12px)}65%{transform:scale(1.04,.96)}100%{transform:none}}
+@keyframes mbLid{0%{transform:none}18%{transform:translate(-6px,-80px) rotate(-8deg)}100%{transform:translate(-190px,-360px) rotate(-75deg); opacity:0}}
+@keyframes bxChipIn{0%{transform:scale(0) rotate(-18deg); opacity:0}100%{transform:none; opacity:1}}
+@keyframes mbSpotFly{0%{opacity:0; transform:translate(var(--fx,0px),var(--fy,0px)) scale(.15)}20%{opacity:1}100%{opacity:1; transform:none}}
+@keyframes mbSpotPop{0%{opacity:0; transform:scale(.6) rotate(-2deg)}100%{opacity:1; transform:rotate(-2deg)}}
+@keyframes toyWait{to{opacity:.35}}
+@keyframes mbtUpA{50%{transform:translateY(-16%) scale(1.06)}}
+@keyframes mbtUpB{50%{transform:translateY(-16%) scale(1.06)}}
+@keyframes mbtDownA{50%{transform:translateY(7%) scale(.94)}}
+@keyframes mbtDownB{50%{transform:translateY(7%) scale(.94)}}
